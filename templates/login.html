@@ -1,15 +1,41 @@
-{% extends "base.html" %}
-{% block content %}
-  <h2>Đăng nhập EduTest</h2>
-  <form method="POST">
-    <div>
-      <label>Tên đăng nhập:</label>
-      <input type="text" name="username" required>
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Đăng nhập - EduTest</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light d-flex align-items-center" style="height: 100vh;">
+<div class="container" style="max-width: 420px;">
+    <div class="card shadow-sm">
+        <div class="card-body p-4">
+            <h4 class="text-center mb-3 text-primary fw-bold">EduTest – Đăng nhập</h4>
+            {% with messages = get_flashed_messages(with_categories=true) %}
+              {% if messages %}
+                {% for category, message in messages %}
+                  <div class="alert alert-{{ category }} py-2">{{ message }}</div>
+                {% endfor %}
+              {% endif %}
+            {% endwith %}
+            <form method="POST">
+                <div class="mb-3">
+                    <label class="form-label">Tên đăng nhập</label>
+                    <input type="text" name="username" class="form-control" placeholder="admin / giaovien / hocsinh" required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Mật khẩu</label>
+                    <input type="password" name="password" class="form-control" placeholder="Admin@123 / Gv@123 / Hs@123" required>
+                </div>
+                <button type="submit" class="btn btn-primary w-100">Đăng nhập</button>
+            </form>
+            <hr>
+            <small class="text-muted d-block">Tài khoản test:<br>
+            - Admin: <b>admin</b> / <b>Admin@123</b><br>
+            - Giáo viên: <b>giaovien</b> / <b>Gv@123</b><br>
+            - Học sinh: <b>hocsinh</b> / <b>Hs@123</b><br>
+            - Bị khóa: <b>locked_user</b> / <b>123456</b></small>
+        </div>
     </div>
-    <div>
-      <label>Mật khẩu:</label>
-      <input type="password" name="password" required>
-    </div>
-    <button type="submit">Đăng nhập</button>
-  </form>
-{% endblock %}
+</div>
+</body>
+</html>
