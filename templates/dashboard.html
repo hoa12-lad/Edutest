@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Bảng điều khiển - EduTest</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+<nav class="navbar navbar-dark bg-primary px-4">
+    <span class="navbar-brand fw-bold">EduTest</span>
+    <div class="text-white">
+        Xin chào, <b>{{ session.get('full_name') }}</b>
+        <span class="badge bg-warning text-dark text-uppercase ms-1">{{ session.get('role') }}</span>
+        <a href="{{ url_for('auth.logout') }}" class="btn btn-sm btn-outline-light ms-3">Đăng xuất</a>
+    </div>
+</nav>
+<div class="container mt-4">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for category, message in messages %}
+          <div class="alert alert-{{ category }}">{{ message }}</div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+    <div class="card p-4 shadow-sm">
+        <h5>Kiểm thử Phân quyền Vai trò (RBAC)</h5>
+        <p class="text-muted">Bấm vào từng khu vực dưới đây để kiểm tra quyền truy cập theo vai trò hiện tại của bạn:</p>
+        <div class="d-flex gap-2">
+            <a href="{{ url_for('auth.admin_panel') }}" class="btn btn-danger">Khu vực Admin</a>
+            <a href="{{ url_for('auth.teacher_panel') }}" class="btn btn-success">Khu vực Giáo viên</a>
+            <a href="{{ url_for('auth.student_panel') }}" class="btn btn-info text-white">Khu vực Học sinh</a>
+        </div>
+    </div>
+</div>
+</body>
+</html>

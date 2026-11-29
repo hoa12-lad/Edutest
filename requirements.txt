@@ -1,3 +1,6 @@
 flask
+flask-login
+werkzeug
+python-dotenv
 mysql-connector-python
 python-dotenv

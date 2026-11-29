@@ -1,4 +1,5 @@
 
+
 import os
 from flask import Flask, render_template, request, redirect, url_for, flash
 import mysql.connector
@@ -273,6 +274,19 @@ def submit_exam(exam_id):
         cursor.close()
         conn.close()
 
+from flask import Flask, redirect, url_for
+from config import Config
+from routes.auth import auth_bp
+
+app = Flask(__name__)
+app.config.from_object(Config)
+
+app.register_blueprint(auth_bp)
+
+@app.route('/')
+def index():
+    return redirect(url_for('auth.login'))
+main
 
 # CHẠY ỨNG DỤNG
 if __name__ == "__main__":
