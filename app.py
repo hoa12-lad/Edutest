@@ -1,9 +1,10 @@
 import os
 from flask import Flask, render_template, request, redirect, url_for, flash
-import mysql.connector
+import pyodbc
 from dotenv import load_dotenv
 from config import Config
 from routes.auth import auth_bp
+from routes.questions import questions_bp
 
 load_dotenv()
 
@@ -12,17 +13,30 @@ app.config.from_object(Config)
 app.secret_key = os.getenv("SECRET_KEY", "edutest-secret-key")
 
 app.register_blueprint(auth_bp)
+app.register_blueprint(questions_bp)
 
 
-# KẾT NỐI MYSQL
 def get_db_connection():
-    return mysql.connector.connect(
-        host=os.getenv("DB_HOST", "localhost"),
-        port=int(os.getenv("DB_PORT", "3307")),
-        user=os.getenv("DB_USER", "root"),
-        password=os.getenv("DB_PASSWORD", ""),
-        database=os.getenv("DB_NAME", "edutest")
+    conn_str = (
+        "DRIVER={ODBC Driver 17 for SQL Server};"
+        "SERVER=localhost;"
+        "DATABASE=edutest;"
+        "Trusted_Connection=yes;"
     )
+    return pyodbc.connect(conn_str)
+
+
+def fetch_all_dict(cursor):
+    columns = [col[0] for col in cursor.description]
+    return [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+
+def fetch_one_dict(cursor):
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    columns = [col[0] for col in cursor.description]
+    return dict(zip(columns, row))
 
 
 # KIỂM TRA THỜI GIAN CÒN LẠI
@@ -31,20 +45,17 @@ def get_exam_time(cursor, exam_id):
         """
         SELECT
             duration,
-            GREATEST(
-                0,
-                TIMESTAMPDIFF(
-                    SECOND,
-                    NOW(),
-                    DATE_ADD(created_at, INTERVAL duration MINUTE)
-                )
-            ) AS remaining_seconds
+            CASE
+                WHEN DATEDIFF(SECOND, GETDATE(), DATEADD(MINUTE, duration, created_at)) < 0
+                THEN 0
+                ELSE DATEDIFF(SECOND, GETDATE(), DATEADD(MINUTE, duration, created_at))
+            END AS remaining_seconds
         FROM exams
-        WHERE exam_id = %s
+        WHERE exam_id = ?
         """,
         (exam_id,)
     )
-    return cursor.fetchone()
+    return fetch_one_dict(cursor)
 
 
 # TRANG CHỦ
@@ -75,36 +86,37 @@ def start_exam():
         return redirect(url_for("home"))
 
     conn = get_db_connection()
-    cursor = conn.cursor(dictionary=True)
+    cursor = conn.cursor()
 
     try:
         cursor.execute(
-            "SELECT * FROM questions ORDER BY RAND() LIMIT 10"
+            "SELECT TOP 10 question_id FROM questions ORDER BY NEWID()"
         )
-        questions = cursor.fetchall()
+        question_rows = cursor.fetchall()
 
-        if len(questions) < 10:
+        if len(question_rows) < 10:
             flash("Cần ít nhất 10 câu hỏi trong ngân hàng câu hỏi.")
             return redirect(url_for("home"))
 
         cursor.execute(
             """
             INSERT INTO exams (exam_name, duration)
-            VALUES (%s, %s)
+            OUTPUT INSERTED.exam_id
+            VALUES (?, ?)
             """,
             (exam_name, duration)
         )
 
-        exam_id = cursor.lastrowid
+        exam_id = cursor.fetchone()[0]
 
-        for index, question in enumerate(questions, start=1):
+        for index, row in enumerate(question_rows, start=1):
             cursor.execute(
                 """
                 INSERT INTO exam_questions
                 (exam_id, question_id, question_order)
-                VALUES (%s, %s, %s)
+                VALUES (?, ?, ?)
                 """,
-                (exam_id, question["question_id"], index)
+                (exam_id, row[0], index)
             )
 
         conn.commit()
@@ -136,14 +148,14 @@ def take_exam(exam_id):
         return redirect(url_for("home"))
 
     conn = get_db_connection()
-    cursor = conn.cursor(dictionary=True)
+    cursor = conn.cursor()
 
     try:
         cursor.execute(
-            "SELECT * FROM exams WHERE exam_id = %s",
+            "SELECT * FROM exams WHERE exam_id = ?",
             (exam_id,)
         )
-        exam = cursor.fetchone()
+        exam = fetch_one_dict(cursor)
 
         if not exam:
             flash("Không tìm thấy đề thi.")
@@ -151,7 +163,7 @@ def take_exam(exam_id):
 
         time_info = get_exam_time(cursor, exam_id)
 
-        if time_info["remaining_seconds"] <= 0:
+        if not time_info or time_info["remaining_seconds"] <= 0:
             flash("Đề thi đã hết thời gian làm bài.")
             return redirect(url_for("home"))
 
@@ -168,13 +180,13 @@ def take_exam(exam_id):
             FROM exam_questions eq
             JOIN questions q
                 ON eq.question_id = q.question_id
-            WHERE eq.exam_id = %s
+            WHERE eq.exam_id = ?
             ORDER BY eq.question_order
             """,
             (exam_id,)
         )
 
-        questions = cursor.fetchall()
+        questions = fetch_all_dict(cursor)
 
         return render_template(
             "exam.html",
@@ -199,10 +211,9 @@ def submit_exam(exam_id):
         return redirect(url_for("home"))
 
     conn = get_db_connection()
-    cursor = conn.cursor(dictionary=True)
+    cursor = conn.cursor()
 
     try:
-        # KIỂM TRA ĐỀ THI VÀ THỜI GIAN
         time_info = get_exam_time(cursor, exam_id)
 
         if not time_info:
@@ -213,25 +224,23 @@ def submit_exam(exam_id):
             flash("Đã hết thời gian. Hệ thống không nhận bài nộp muộn.")
             return redirect(url_for("home"))
 
-        # LẤY ĐÁP ÁN ĐÚNG
         cursor.execute(
             """
             SELECT q.question_id, q.correct_answer
             FROM exam_questions eq
             JOIN questions q
                 ON eq.question_id = q.question_id
-            WHERE eq.exam_id = %s
+            WHERE eq.exam_id = ?
             """,
             (exam_id,)
         )
 
-        questions = cursor.fetchall()
+        questions = fetch_all_dict(cursor)
 
         if not questions:
             flash("Đề thi không có câu hỏi.")
             return redirect(url_for("home"))
 
-        # CHẤM ĐIỂM
         correct_count = 0
 
         for question in questions:
@@ -239,26 +248,23 @@ def submit_exam(exam_id):
                 f"question_{question['question_id']}", ""
             ).upper()
 
-            if selected == question["correct_answer"].upper():
+            if selected == (question["correct_answer"] or "").upper():
                 correct_count += 1
 
         total_questions = len(questions)
+        score = round(correct_count * 10 / total_questions, 2)
 
-        score = round(
-            correct_count * 10 / total_questions, 2
-        )
-
-        # LƯU KẾT QUẢ
         cursor.execute(
             """
             INSERT INTO submissions
             (exam_id, student_id, score)
-            VALUES (%s, %s, %s)
+            OUTPUT INSERTED.submission_id
+            VALUES (?, ?, ?)
             """,
             (exam_id, int(student_id), score)
         )
 
-        submission_id = cursor.lastrowid
+        submission_id = cursor.fetchone()[0]
         conn.commit()
 
         return render_template(
@@ -280,4 +286,4 @@ def submit_exam(exam_id):
 
 # CHẠY ỨNG DỤNG
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=True, port=5001)
