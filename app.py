@@ -4,8 +4,8 @@ import mysql.connector
 from dotenv import load_dotenv
 from config import Config
 from routes.auth import auth_bp
+from routes.classes import classes_bp
 from routes.questions import questions_bp
-
 load_dotenv()
 
 load_dotenv()
@@ -16,13 +16,13 @@ app.secret_key = os.getenv("SECRET_KEY", "edutest-secret-key")
 
 app.register_blueprint(auth_bp)
 app.register_blueprint(questions_bp)
-
+app.register_blueprint(classes_bp)
 
 # KẾT NỐI MYSQL
 def get_db_connection():
     return mysql.connector.connect(
         host=os.getenv("DB_HOST", "localhost"),
-        port=int(os.getenv("DB_PORT", "3307")),
+        port=int(os.getenv("DB_PORT", "3306")),
         user=os.getenv("DB_USER", "root"),
         password=os.getenv("DB_PASSWORD", ""),
         database=os.getenv("DB_NAME", "edutest")
