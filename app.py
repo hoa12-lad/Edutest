@@ -1,123 +1,155 @@
+from datetime import datetime
 import os
-from flask import Flask, render_template, request, redirect, url_for, flash
-import mysql.connector
 from dotenv import load_dotenv
+from flask import Flask, flash, redirect, render_template, request, session, url_for
+import mysql.connector
 from config import Config
-from routes.auth import auth_bp
+from routes.auth import auth_bp, role_required
 from routes.classes import classes_bp
 from routes.questions import questions_bp
 
 load_dotenv()
+
+app = Flask(__name__)
 app.config.from_object(Config)
 app.secret_key = os.getenv("SECRET_KEY", "edutest-secret-key")
-
 app.register_blueprint(auth_bp)
 app.register_blueprint(questions_bp)
 app.register_blueprint(classes_bp)
 
-# KẾT NỐI MYSQL
-def get_db_connection():
-    return mysql.connector.connect(
-        host=os.getenv("DB_HOST", "localhost"),
-        port=int(os.getenv("DB_PORT", "3306")),
-        user=os.getenv("DB_USER", "root"),
-        password=os.getenv("DB_PASSWORD", ""),
-        database=os.getenv("DB_NAME", "edutest")
+
+def get_current_user():
+    if "user_id" not in session:
+        return None
+    return {
+        "id": session.get("user_id"),
+        "username": session.get("username"),
+        "full_name": session.get("full_name"),
+        "role": session.get("role"),
+    }
+
+
+@app.context_processor
+def inject_user():
+    return {"current_user": get_current_user()}
+
+
+@app.errorhandler(403)
+def forbidden(_error):
+    return (
+        render_template(
+            "base.html",
+            page_heading="403 - Không có quyền truy cập",
+            page_message="Tài khoản của bạn không đủ quyền để vào trang này.",
+        ),
+        403,
     )
 
 
-# KIỂM TRA THỜI GIAN CÒN LẠI
-def get_exam_time(cursor, exam_id):
+def get_db_connection():
+    return mysql.connector.connect(
+        host=os.getenv("DB_HOST", "127.0.0.1"),
+        port=int(os.getenv("DB_PORT", "3306")),
+        user=os.getenv("DB_USER", "root"),
+        password=os.getenv("DB_PASSWORD", "123456"),
+        database=os.getenv("DB_NAME", "edutest"),
+        charset="utf8mb4",
+    )
+
+
+def get_table_columns(cursor, table_name):
+    cursor.execute(f"SHOW COLUMNS FROM `{table_name}`")
+    return {
+        (row["Field"] if isinstance(row, dict) else row[0])
+        for row in cursor.fetchall()
+    }
+
+
+def resolve_user_id(cursor, code_or_role="student"):
+    clean = str(code_or_role).strip()
+    if clean and clean not in ("student", "teacher", "admin"):
+        cursor.execute(
+            "SELECT id FROM users WHERE username = %s OR email = %s LIMIT 1",
+            (clean[:50], f"{clean[:50]}@edutest.local"[:100]),
+        )
+        row = cursor.fetchone()
+        if row:
+            return row["id"] if isinstance(row, dict) else row[0]
+
+        cursor.execute(
+            """
+            INSERT INTO users (username, password_hash, full_name, email, role)
+            VALUES (%s, %s, %s, %s, 'student')
+            """,
+            (
+                clean[:50],
+                "default_hash",
+                f"Sinh vien {clean}"[:100],
+                f"{clean[:50]}@edutest.local"[:100],
+            ),
+        )
+        return cursor.lastrowid
+
+    cursor.execute("SELECT id FROM users ORDER BY id ASC LIMIT 1")
+    row = cursor.fetchone()
+    if row:
+        return row["id"] if isinstance(row, dict) else row[0]
+
+    role_val = clean if clean in ("student", "teacher", "admin") else "teacher"
     cursor.execute(
         """
+        INSERT INTO users (username, password_hash, full_name, email, role)
+        VALUES (%s, %s, %s, %s, %s)
+        """,
+        ("default_user", "default_hash", "Tai khoan mac dinh", "default@edutest.local", role_val),
+    )
+    return cursor.lastrowid
+
+
+def get_exam_time(cursor, exam_id):
+    exam_cols = get_table_columns(cursor, "exams")
+    pk_col = "exam_id" if "exam_id" in exam_cols else "id"
+    dur_col = "duration" if "duration" in exam_cols else "duration_minutes"
+    start_expr = "`created_at`" if "created_at" in exam_cols else "NOW()"
+
+    cursor.execute(
+        f"""
         SELECT
-            duration,
+            `{dur_col}` AS duration,
             GREATEST(
                 0,
                 TIMESTAMPDIFF(
                     SECOND,
                     NOW(),
-                    DATE_ADD(created_at, INTERVAL duration MINUTE)
+                    DATE_ADD({start_expr}, INTERVAL `{dur_col}` MINUTE)
                 )
             ) AS remaining_seconds
-        FROM exams
-        WHERE exam_id = %s
+        FROM `exams`
+        WHERE `{pk_col}` = %s
         """,
-        (exam_id,)
+        (exam_id,),
     )
     return cursor.fetchone()
 
 
-# TRANG CHỦ
 @app.route("/")
 def home():
-    return '<h3>EduTest is running!</h3><a href="/exam-room">Vào phòng thi thử nghiệm (ED-6)</a>'
-
-@app.route('/exam-room')
-def exam_room():
-    sample_exam = {
-        "title": "Kiểm tra 15 phút - Môn Tin học",
-        "duration": 1800  # Đổi thành 10 nếu muốn test tự động thu bài sau 10 giây
-    }
-    sample_questions = [
-        {
-            "id": 1,
-            "content": "Thiết bị nào sau đây là thiết bị nhập dữ liệu của máy tính?",
-            "A": "Màn hình",
-            "B": "Bàn phím",
-            "C": "Máy in",
-            "D": "Loa"
-        },
-        {
-            "id": 2,
-            "content": "Đơn vị cơ bản nhỏ nhất để đo lường thông tin trong tin học là gì?",
-            "A": "Byte",
-            "B": "Bit",
-            "C": "Kilobyte",
-            "D": "Megabyte"
-        },
-        {
-            "id": 3,
-            "content": "Kiến trúc hệ thống của dự án EduTest được xây dựng theo mô hình mấy tầng?",
-            "A": "1 tầng",
-            "B": "2 tầng",
-            "C": "3 tầng",
-            "D": "4 tầng"
-        }
-    ]
-    return render_template(
-        "exam_room.html",
-        exam=sample_exam,
-        questions=sample_questions,
-        student_name="Trần Nhật Khánh Phương"
-    )
-
-@app.route('/submit-exam', methods=['POST'])
-def submit_exam():
-    is_auto = request.form.get("is_auto_submitted", "0")
-    trang_thai = "Tự động thu bài (Hết giờ / Vi phạm chuyển tab)" if is_auto == "1" else "Thí sinh chủ động nộp bài"
-    return f"<h3>Đã ghi nhận bài làm!</h3><p>Trạng thái nộp: <b>{trang_thai}</b></p><p>Dữ liệu gửi lên: {dict(request.form)}</p>"
-
-if __name__ == '__main__':
-    app.run(debug=True)
     return render_template("index.html")
 
 
-# TẠO ĐỀ THI NGẪU NHIÊN
 @app.route("/start", methods=["POST"])
+@role_required("student", "teacher", "admin")
 def start_exam():
     student_id = request.form.get("student_id", "").strip()
-    exam_name = request.form.get(
-        "exam_name", "Đề kiểm tra EduTest"
-    ).strip()
-    duration = request.form.get("duration", "30")
+    exam_name = request.form.get("exam_name", "Đề kiểm tra EduTest").strip() or "Đề kiểm tra EduTest"
+    duration_raw = request.form.get("duration", "30")
 
     if not student_id.isdigit():
         flash("Mã sinh viên phải là số.")
         return redirect(url_for("home"))
 
     try:
-        duration = int(duration)
+        duration = int(duration_raw)
         if duration < 1 or duration > 180:
             raise ValueError
     except ValueError:
@@ -128,8 +160,11 @@ def start_exam():
     cursor = conn.cursor(dictionary=True)
 
     try:
+        q_cols = get_table_columns(cursor, "questions")
+        q_pk = "question_id" if "question_id" in q_cols else "id"
+
         cursor.execute(
-            "SELECT * FROM questions ORDER BY RAND() LIMIT 10"
+            f"SELECT *, `{q_pk}` AS question_id FROM `questions` ORDER BY RAND() LIMIT 10"
         )
         questions = cursor.fetchall()
 
@@ -137,47 +172,56 @@ def start_exam():
             flash("Cần ít nhất 10 câu hỏi trong ngân hàng câu hỏi.")
             return redirect(url_for("home"))
 
-        cursor.execute(
-            """
-            INSERT INTO exams (exam_name, duration)
-            VALUES (%s, %s)
-            """,
-            (exam_name, duration)
-        )
+        exam_cols = get_table_columns(cursor, "exams")
+        creator_id = resolve_user_id(cursor, "teacher")
+        now_dt = datetime.now()
 
+        exam_data = {}
+        if "title" in exam_cols:
+            exam_data["title"] = exam_name
+        if "exam_name" in exam_cols:
+            exam_data["exam_name"] = exam_name
+        if "duration" in exam_cols:
+            exam_data["duration"] = duration
+        if "duration_minutes" in exam_cols:
+            exam_data["duration_minutes"] = duration
+        if "total_questions" in exam_cols:
+            exam_data["total_questions"] = len(questions)
+        if "created_by" in exam_cols:
+            exam_data["created_by"] = creator_id
+        if "created_at" in exam_cols:
+            exam_data["created_at"] = now_dt
+
+        cols_sql = ", ".join(f"`{k}`" for k in exam_data)
+        vals_sql = ", ".join(["%s"] * len(exam_data))
+        cursor.execute(
+            f"INSERT INTO `exams` ({cols_sql}) VALUES ({vals_sql})",
+            tuple(exam_data.values()),
+        )
         exam_id = cursor.lastrowid
 
         for index, question in enumerate(questions, start=1):
             cursor.execute(
                 """
-                INSERT INTO exam_questions
-                (exam_id, question_id, question_order)
+                INSERT INTO `exam_questions` (exam_id, question_id, question_order)
                 VALUES (%s, %s, %s)
                 """,
-                (exam_id, question["question_id"], index)
+                (exam_id, question["question_id"], index),
             )
 
         conn.commit()
-
-        return redirect(
-            url_for(
-                "take_exam",
-                exam_id=exam_id,
-                student_id=student_id
-            )
-        )
+        return redirect(url_for("take_exam", exam_id=exam_id, student_id=student_id))
 
     except Exception:
         conn.rollback()
         raise
-
     finally:
         cursor.close()
         conn.close()
 
 
-# GIAO DIỆN LÀM BÀI
 @app.route("/exam/<int:exam_id>")
+@role_required("student", "teacher", "admin")
 def take_exam(exam_id):
     student_id = request.args.get("student_id", "").strip()
 
@@ -189,9 +233,12 @@ def take_exam(exam_id):
     cursor = conn.cursor(dictionary=True)
 
     try:
+        exam_cols = get_table_columns(cursor, "exams")
+        exam_pk = "exam_id" if "exam_id" in exam_cols else "id"
+
         cursor.execute(
-            "SELECT * FROM exams WHERE exam_id = %s",
-            (exam_id,)
+            f"SELECT *, `{exam_pk}` AS exam_id FROM `exams` WHERE `{exam_pk}` = %s",
+            (exam_id,),
         )
         exam = cursor.fetchone()
 
@@ -200,30 +247,31 @@ def take_exam(exam_id):
             return redirect(url_for("home"))
 
         time_info = get_exam_time(cursor, exam_id)
-
-        if time_info["remaining_seconds"] <= 0:
+        if not time_info or time_info["remaining_seconds"] <= 0:
             flash("Đề thi đã hết thời gian làm bài.")
             return redirect(url_for("home"))
 
+        q_cols = get_table_columns(cursor, "questions")
+        q_pk = "question_id" if "question_id" in q_cols else "id"
+
         cursor.execute(
-            """
+            f"""
             SELECT
-                q.question_id,
+                q.`{q_pk}` AS question_id,
                 q.content,
                 q.option_a,
                 q.option_b,
                 q.option_c,
                 q.option_d,
                 eq.question_order
-            FROM exam_questions eq
-            JOIN questions q
-                ON eq.question_id = q.question_id
+            FROM `exam_questions` eq
+            JOIN `questions` q
+                ON eq.question_id = q.`{q_pk}`
             WHERE eq.exam_id = %s
             ORDER BY eq.question_order
             """,
-            (exam_id,)
+            (exam_id,),
         )
-
         questions = cursor.fetchall()
 
         return render_template(
@@ -231,7 +279,7 @@ def take_exam(exam_id):
             exam=exam,
             questions=questions,
             student_id=student_id,
-            remaining_seconds=time_info["remaining_seconds"]
+            remaining_seconds=time_info["remaining_seconds"],
         )
 
     finally:
@@ -239,8 +287,8 @@ def take_exam(exam_id):
         conn.close()
 
 
-# NỘP BÀI VÀ CHẤM ĐIỂM
 @app.route("/submit/<int:exam_id>", methods=["POST"])
+@role_required("student", "teacher", "admin")
 def submit_exam(exam_id):
     student_id = request.form.get("student_id", "").strip()
 
@@ -252,9 +300,7 @@ def submit_exam(exam_id):
     cursor = conn.cursor(dictionary=True)
 
     try:
-        # KIỂM TRA ĐỀ THI VÀ THỜI GIAN
         time_info = get_exam_time(cursor, exam_id)
-
         if not time_info:
             flash("Không tìm thấy đề thi.")
             return redirect(url_for("home"))
@@ -263,71 +309,45 @@ def submit_exam(exam_id):
             flash("Đã hết thời gian. Hệ thống không nhận bài nộp muộn.")
             return redirect(url_for("home"))
 
-        # LẤY ĐÁP ÁN ĐÚNG
+        q_cols = get_table_columns(cursor, "questions")
+        q_pk = "question_id" if "question_id" in q_cols else "id"
+        ans_col = "correct_answer" if "correct_answer" in q_cols else "correct_option"
+
         cursor.execute(
-            """
-            SELECT q.question_id, q.correct_answer
-            FROM exam_questions eq
-            JOIN questions q
-                ON eq.question_id = q.question_id
+            f"""
+            SELECT q.`{q_pk}` AS question_id, q.`{ans_col}` AS correct_answer
+            FROM `exam_questions` eq
+            JOIN `questions` q
+                ON eq.question_id = q.`{q_pk}`
             WHERE eq.exam_id = %s
             """,
-            (exam_id,)
+            (exam_id,),
         )
-
         questions = cursor.fetchall()
 
         if not questions:
             flash("Đề thi không có câu hỏi.")
             return redirect(url_for("home"))
 
-        # CHẤM ĐIỂM
         correct_count = 0
-
         for question in questions:
             selected = request.form.get(
                 f"question_{question['question_id']}", ""
             ).upper()
-
-            if selected == question["correct_answer"].upper():
+            if selected == str(question["correct_answer"]).upper():
                 correct_count += 1
 
         total_questions = len(questions)
+        score = round(correct_count * 10 / total_questions, 2)
 
-        score = round(
-            correct_count * 10 / total_questions, 2
-        )
+        sub_cols = get_table_columns(cursor, "submissions")
+        db_student_id = resolve_user_id(cursor, student_id)
+        now_dt = datetime.now()
 
-        # LƯU KẾT QUẢ
-        cursor.execute(
-            """
-            INSERT INTO submissions
-            (exam_id, student_id, score)
-            VALUES (%s, %s, %s)
-            """,
-            (exam_id, int(student_id), score)
-        )
-
-        submission_id = cursor.lastrowid
-        conn.commit()
-
-        return render_template(
-            "result.html",
-            score=score,
-            correct_count=correct_count,
-            total_questions=total_questions,
-            submission_id=submission_id
-        )
-
-    except Exception:
-        conn.rollback()
-        raise
-
-    finally:
-        cursor.close()
-        conn.close()
-
-
-# CHẠY ỨNG DỤNG
-if __name__ == "__main__":
-    app.run(debug=True)
+        sub_data = {
+            "exam_id": exam_id,
+            "student_id": db_student_id,
+            "score": score,
+        }
+        if "started_at" in sub_cols:
+            sub_data["started_at"] = now

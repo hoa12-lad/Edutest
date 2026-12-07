@@ -141,4 +141,4 @@ def teacher_panel():
 @auth_bp.route('/student-panel')
 @role_required('student', 'teacher', 'admin')
 def student_panel():
-    return "<h2>Trang Học sinh - Làm bài thi trực tuyến (Student)</h2><a href='/dashboard'>Quay lại</a>"
+    return redirect(url_for('home'))
