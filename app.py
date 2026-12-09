@@ -13,7 +13,7 @@ app.config.from_object(Config)
 app.secret_key = os.getenv("SECRET_KEY", "edutest-secret-key")
 
 app.register_blueprint(auth_bp)
-app.register_blueprint(questions_bp)
+app.register_blueprint(questions_bp, url_prefix="/questions")
 
 
 def get_db_connection():
