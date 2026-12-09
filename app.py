@@ -14,6 +14,9 @@ app = Flask(__name__)
 app.config.from_object(Config)
 app.secret_key = os.getenv("SECRET_KEY", "edutest-secret-key")
 app.register_blueprint(auth_bp)
+feat/ha-question-bank
+app.register_blueprint(questions_bp, url_prefix="/questions")
+
 app.register_blueprint(questions_bp)
 app.register_blueprint(classes_bp)
 
@@ -44,6 +47,7 @@ def forbidden(_error):
         ),
         403,
     )
+>>main
 
 
 def get_db_connection():
