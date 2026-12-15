@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>Quản lý ngân hàng câu hỏi - EduTest</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 1100px; margin: 24px auto; padding: 0 16px; }
+    .box { border: 1px solid #ddd; border-radius: 6px; padding: 16px; margin-bottom: 20px; }
+    .flash { background: #eef6ff; border-left: 4px solid #2563eb; padding: 10px 14px; margin-bottom: 12px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { border: 1px solid #ddd; padding: 8px; text-align: left; vertical-align: top; }
+    th { background: #f3f4f6; }
+    input, select, textarea, button { padding: 6px 10px; margin: 4px 0; }
+    textarea { width: 100%; min-height: 60px; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; }
+    .col { flex: 1; min-width: 200px; }
+    .inline-form { display: inline; }
+  </style>
+</head>
+<body>
+  <h1>Quản lý ngân hàng câu hỏi</h1>
+  <p><a href="{{ url_for('home') }}">← Về trang chủ</a></p>
+
+  {% with messages = get_flashed_messages() %}
+    {% if messages %}
+      {% for msg in messages %}
+        <div class="flash">{{ msg }}</div>
+      {% endfor %}
+    {% endif %}
+  {% endwith %}
+
+  <div class="box">
+    <h2>Nhập câu hỏi từ file Excel (.xlsx) / CSV (.csv)</h2>
+    <form method="POST" action="{{ url_for('questions.import_questions') }}" enctype="multipart/form-data">
+      <input type="file" name="file" accept=".xlsx,.csv" required>
+      <button type="submit">Import câu hỏi</button>
+    </form>
+  </div>
+
+  <div class="box">
+    <h2>Lọc câu hỏi</h2>
+    <form method="GET" action="{{ url_for('questions.question_list') }}" class="row">
+      <input type="text" name="topic" value="{{ selected_topic or '' }}" placeholder="Chủ đề">
+      <select name="difficulty">
+        <option value="">-- Mức độ --</option>
+        <option value="easy" {% if selected_difficulty == 'easy' %}selected{% endif %}>Dễ (easy)</option>
+        <option value="medium" {% if selected_difficulty == 'medium' %}selected{% endif %}>Trung bình (medium)</option>
+        <option value="hard" {% if selected_difficulty == 'hard' %}selected{% endif %}>Khó (hard)</option>
+      </select>
+      <input type="text" name="q" value="{{ keyword or '' }}" placeholder="Từ khóa nội dung">
+      <button type="submit">Lọc</button>
+      <a href="{{ url_for('questions.question_list') }}">Đặt lại</a>
+    </form>
+  </div>
+
+  <div class="box">
+    <h2>Thêm câu hỏi mới</h2>
+    <form method="POST" action="{{ url_for('questions.add_question') }}">
+      <div class="row">
+        <div class="col">
+          <label>Chủ đề</label><br>
+          <input type="text" name="topic" value="Tin học 10">
+        </div>
+        <div class="col">
+          <label>Mức độ</label><br>
+          <select name="difficulty">
+            <option value="easy">easy</option>
+            <option value="medium" selected>medium</option>
+            <option value="hard">hard</option>
+          </select>
+        </div>
+        <div class="col">
+          <label>Đáp án đúng</label><br>
+          <select name="correct_answer" required>
+            <option value="A">A</option>
+            <option value="B">B</option>
+            <option value="C">C</option>
+            <option value="D">D</option>
+          </select>
+        </div>
+      </div>
+      <label>Nội dung câu hỏi</label>
+      <textarea name="content" required></textarea>
+      <div class="row">
+        <div class="col"><input type="text" name="option_a" placeholder="Đáp án A" required style="width:100%"></div>
+        <div class="col"><input type="text" name="option_b" placeholder="Đáp án B" required style="width:100%"></div>
+      </div>
+      <div class="row">
+        <div class="col"><input type="text" name="option_c" placeholder="Đáp án C" required style="width:100%"></div>
+        <div class="col"><input type="text" name="option_d" placeholder="Đáp án D" required style="width:100%"></div>
+      </div>
+      <button type="submit">Lưu câu hỏi</button>
+    </form>
+  </div>
+
+  <div class="box">
+    <h2>Danh sách câu hỏi ({{ questions|length }})</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Chủ đề / Độ khó</th>
+          <th>Nội dung & Đáp án</th>
+          <th>Đúng</th>
+          <th>Thao tác</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for q in questions %}
+        <tr>
+          <td>{{ q.question_id }}</td>
+          <td>{{ q.topic }}<br><small>{{ q.difficulty }}</small></td>
+          <td>
+            <strong>{{ q.content }}</strong><br>
+            A. {{ q.option_a }} | B. {{ q.option_b }} | C. {{ q.option_c }} | D. {{ q.option_d }}
+          </td>
+          <td><strong>{{ q.correct_answer }}</strong></td>
+          <td>
+            <form method="POST" action="{{ url_for('questions.delete_question', question_id=q.question_id) }}" class="inline-form">
+              <button type="submit">Xóa</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5">Chưa có câu hỏi nào.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</body>
+</html>

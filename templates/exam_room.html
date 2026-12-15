@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Phòng thi trực tuyến - EduTest</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #f4f6f9; user-select: none; }
+        .sticky-header { position: sticky; top: 0; z-index: 1020; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
+        .question-nav-btn { width: 42px; height: 42px; margin: 4px; font-weight: 600; }
+        .question-card { border-left: 4px solid #0d6efd; }
+    </style>
+</head>
+<body>
+
+    <header class="sticky-header py-3 mb-4">
+        <div class="container d-flex justify-content-between align-items-center">
+            <div>
+                <h5 class="mb-0 fw-bold text-primary">{{ exam.title if exam else 'Kiểm tra Giữa kỳ - Tin học 10' }}</h5>
+                <small class="text-muted">Thí sinh: <strong>{{ student_name if student_name else 'Trần Nhật Khánh Phương' }}</strong></small>
+            </div>
+            <div class="d-flex align-items-center gap-4">
+                <div class="text-center">
+                    <small class="d-block text-muted">Thời gian còn lại</small>
+                    <span id="countdown-timer" class="fs-4 fw-bold text-dark">30:00</span>
+                </div>
+                <button type="submit" form="exam-form" class="btn btn-success px-4 fw-semibold" onclick="return confirm('Bạn có chắc chắn muốn nộp bài ngay bây giờ?');">
+                    Nộp bài
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <div class="container pb-5">
+        <div class="row">
+            <div class="col-lg-8">
+                <form id="exam-form" method="POST" action="{{ url_for('submit_exam') }}" data-duration="{{ exam.duration if exam else 1800 }}">
+                    {% set sample_questions = questions if questions else [
+                        {'id': 1, 'content': 'Thiết bị nào sau đây là thiết bị nhập dữ liệu của máy tính?', 'A': 'Màn hình', 'B': 'Bàn phím', 'C': 'Máy in', 'D': 'Loa'},
+                        {'id': 2, 'content': 'Đơn vị cơ bản nhỏ nhất để đo lường thông tin trong tin học là gì?', 'A': 'Byte', 'B': 'Bit', 'C': 'Kilobyte', 'D': 'Megabyte'},
+                        {'id': 3, 'content': 'Ngôn ngữ lập trình nào đang được sử dụng cho phần Backend của dự án EduTest?', 'A': 'PHP', 'B': 'Java', 'C': 'Python (Flask)', 'D': 'C#'}
+                    ] %}
+
+                    {% for q in sample_questions %}
+                    {% set q_num = loop.index %}
+                    <div class="card shadow-sm mb-3 question-card" id="question-{{ q_num }}">
+                        <div class="card-body">
+                            <h6 class="fw-bold mb-3">Câu {{ q_num }}: {{ q.content }}</h6>
+                            {% for opt in ['A', 'B', 'C', 'D'] %}
+                            <div class="form-check mb-2">
+                                <input class="form-check-input answer-radio" type="radio" 
+                                       name="answer_{{ q.id }}" id="q{{ q.id }}_{{ opt }}" 
+                                       value="{{ opt }}" data-qindex="{{ q_num }}">
+                                <label class="form-check-label w-100" for="q{{ q.id }}_{{ opt }}">
+                                    <strong>{{ opt }}.</strong> {{ q[opt] }}
+                                </label>
+                            </div>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endfor %}
+                </form>
+            </div>
+
+            <div class="col-lg-4">
+                <div class="card shadow-sm sticky-top" style="top: 95px;">
+                    <div class="card-header bg-white fw-bold">Danh sách câu hỏi</div>
+                    <div class="card-body">
+                        <div class="d-flex flex-wrap">
+                            {% for q in sample_questions %}
+                            <a href="#question-{{ loop.index }}" id="nav-btn-{{ loop.index }}" 
+                               class="btn btn-outline-secondary question-nav-btn d-flex align-items-center justify-content-center">
+                                {{ loop.index }}
+                            </a>
+                            {% endfor %}
+                        </div>
+                        <hr>
+                        <div class="d-flex justify-content-between small text-muted">
+                            <span><span class="badge bg-primary">&nbsp;</span> Đã làm</span>
+                            <span><span class="badge border text-dark">&nbsp;</span> Chưa làm</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="tabWarningModal" data-bs-backdrop="static" tabindex="-1">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content border-danger">
+                <div class="modal-header bg-danger text-white">
+                    <h5 class="modal-title fw-bold">⚠️ Cảnh báo vi phạm quy chế thi!</h5>
+                </div>
+                <div class="modal-body text-center py-4">
+                    <p class="fs-5 mb-2">Hệ thống phát hiện bạn vừa rời khỏi màn hình làm bài.</p>
+                    <p class="text-danger fw-bold fs-5">Số lần vi phạm: <span id="warning-count">1/3</span></p>
+                    <small class="text-muted">Nếu vi phạm đủ 3 lần, hệ thống sẽ tự động thu bài ngay lập tức.</small>
+                </div>
+                <div class="modal-footer justify-content-center">
+                    <button type="button" class="btn btn-danger px-4" data-bs-dismiss="modal">Tôi đã hiểu và tiếp tục làm bài</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="{{ url_for('static', filename='js/exam_room.js') }}"></script>
+    <script>
+        document.querySelectorAll('.answer-radio').forEach(radio => {
+            radio.addEventListener('change', function() {
+                const qIndex = this.dataset.qindex;
+                const navBtn = document.getElementById(`nav-btn-${qIndex}`);
+                if (navBtn) {
+                    navBtn.classList.remove('btn-outline-secondary');
+                    navBtn.classList.add('btn-primary', 'text-white');
+                }
+            });
+        });
+    </script>
+</body>
+</html>
