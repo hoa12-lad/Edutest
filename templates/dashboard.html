@@ -29,6 +29,9 @@
             <a href="{{ url_for('auth.admin_panel') }}" class="btn btn-danger">Khu vực Admin</a>
             <a href="{{ url_for('auth.teacher_panel') }}" class="btn btn-success">Khu vực Giáo viên</a>
             <a href="{{ url_for('auth.student_panel') }}" class="btn btn-info text-white">Khu vực Học sinh</a>
+            {% if session.get('role') in ('teacher', 'admin') %}
+            <a href="{{ url_for('reports.report_page') }}" class="btn btn-primary">Báo cáo thống kê</a>
+            {% endif %}
         </div>
     </div>
 </div>

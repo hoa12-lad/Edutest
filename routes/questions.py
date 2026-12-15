@@ -1,7 +1,5 @@
 import csv
 import io
-import openpyxl
-import pyodbc
 from flask import Blueprint, render_template, request, redirect, url_for, flash
 
 questions_bp = Blueprint("questions", __name__, url_prefix="/questions")
@@ -19,6 +17,9 @@ REQUIRED_IMPORT_COLUMNS = [
 
 
 def get_sql_connection():
+    # Nạp pyodbc khi cần để app vẫn khởi động được trên máy chặn/không có thư viện này
+    import pyodbc
+
     conn_str = (
         "DRIVER={ODBC Driver 17 for SQL Server};"
         "SERVER=localhost;"
@@ -187,6 +188,8 @@ def _extract_question_rows(file_storage):
     raw_rows = []
 
     if filename.endswith(".xlsx"):
+        import openpyxl  # chỉ cần khi nhập file Excel
+
         wb = openpyxl.load_workbook(file_storage, data_only=True)
         ws = wb.active
 

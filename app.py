@@ -7,6 +7,7 @@ from config import Config
 from routes.auth import auth_bp, role_required
 from routes.classes import classes_bp
 from routes.questions import questions_bp
+from routes.reports import reports_bp
 
 load_dotenv()
 
@@ -14,11 +15,9 @@ app = Flask(__name__)
 app.config.from_object(Config)
 app.secret_key = os.getenv("SECRET_KEY", "edutest-secret-key")
 app.register_blueprint(auth_bp)
-feat/ha-question-bank
-app.register_blueprint(questions_bp, url_prefix="/questions")
-
-app.register_blueprint(questions_bp)
+app.register_blueprint(questions_bp)  # url_prefix="/questions" đã khai báo trong routes/questions.py
 app.register_blueprint(classes_bp)
+app.register_blueprint(reports_bp)
 
 
 def get_current_user():
@@ -47,7 +46,6 @@ def forbidden(_error):
         ),
         403,
     )
->>main
 
 
 def get_db_connection():
@@ -354,4 +352,64 @@ def submit_exam(exam_id):
             "score": score,
         }
         if "started_at" in sub_cols:
-            sub_data["started_at"] = now
+            sub_data["started_at"] = now_dt
+        if "submitted_at" in sub_cols:
+            sub_data["submitted_at"] = now_dt
+        if "is_auto_submitted" in sub_cols:
+            sub_data["is_auto_submitted"] = 1 if request.form.get("is_auto_submitted") == "1" else 0
+
+        cols_sql = ", ".join(f"`{k}`" for k in sub_data)
+        vals_sql = ", ".join(["%s"] * len(sub_data))
+        cursor.execute(
+            f"INSERT INTO `submissions` ({cols_sql}) VALUES ({vals_sql})",
+            tuple(sub_data.values()),
+        )
+        submission_id = cursor.lastrowid
+
+        # Lưu chi tiết từng câu trả lời (nếu bảng submission_answers tồn tại)
+        try:
+            ans_cols = get_table_columns(cursor, "submission_answers")
+        except Exception:
+            ans_cols = set()
+
+        if {"submission_id", "question_id", "selected_option"} <= ans_cols:
+            for question in questions:
+                selected = request.form.get(
+                    f"question_{question['question_id']}", ""
+                ).upper()
+                is_correct = selected == str(question["correct_answer"]).upper()
+                ans_data = {
+                    "submission_id": submission_id,
+                    "question_id": question["question_id"],
+                    "selected_option": selected if selected in ("A", "B", "C", "D") else None,
+                }
+                if "is_correct" in ans_cols:
+                    ans_data["is_correct"] = 1 if is_correct else 0
+                a_cols = ", ".join(f"`{k}`" for k in ans_data)
+                a_vals = ", ".join(["%s"] * len(ans_data))
+                cursor.execute(
+                    f"INSERT INTO `submission_answers` ({a_cols}) VALUES ({a_vals})",
+                    tuple(ans_data.values()),
+                )
+
+        conn.commit()
+
+        return render_template(
+            "result.html",
+            score=score,
+            correct_count=correct_count,
+            total_questions=total_questions,
+            submission_id=submission_id,
+        )
+
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+
+# CHẠY ỨNG DỤNG
+if __name__ == "__main__":
+    app.run(debug=True, port=5001)
