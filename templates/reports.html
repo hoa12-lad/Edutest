@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Báo cáo thống kê - EduTest</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body class="bg-light">
+<nav class="navbar navbar-dark bg-primary px-4">
+    <span class="navbar-brand fw-bold">EduTest</span>
+    <div class="text-white">
+        Xin chào, <b>{{ session.get('full_name') }}</b>
+        <span class="badge bg-warning text-dark text-uppercase ms-1">{{ session.get('role') }}</span>
+        <a href="{{ url_for('auth.dashboard') }}" class="btn btn-sm btn-outline-light ms-3">Bảng điều khiển</a>
+        <a href="{{ url_for('auth.logout') }}" class="btn btn-sm btn-outline-light ms-1">Đăng xuất</a>
+    </div>
+</nav>
+
+<div class="container my-4">
+    <h4 class="mb-3">Báo cáo thống kê kết quả thi</h4>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for category, message in messages %}
+          <div class="alert alert-{{ category }}">{{ message }}</div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    <div class="card p-3 shadow-sm mb-4">
+        <label for="examSelect" class="form-label fw-semibold">Chọn kỳ thi</label>
+        {% if exams %}
+        <select id="examSelect" class="form-select">
+            <option value="">-- Chọn kỳ thi --</option>
+            {% for exam in exams %}
+            <option value="{{ exam.exam_id }}" {% if selected_exam_id == exam.exam_id %}selected{% endif %}>
+                #{{ exam.exam_id }} - {{ exam.exam_title }} ({{ exam.total_submissions }} bài nộp)
+            </option>
+            {% endfor %}
+        </select>
+        {% else %}
+        <div class="text-muted">Chưa có kỳ thi nào trong hệ thống.</div>
+        {% endif %}
+    </div>
+
+    <div id="statusMsg" class="alert alert-secondary d-none"></div>
+
+    <div id="reportArea" class="d-none">
+        <div class="row g-3 mb-4">
+            <div class="col-6 col-md-3">
+                <div class="card text-center p-3 shadow-sm">
+                    <div class="text-muted small">Số bài nộp</div>
+                    <div class="fs-3 fw-bold" id="statTotal">-</div>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="card text-center p-3 shadow-sm">
+                    <div class="text-muted small">Điểm trung bình</div>
+                    <div class="fs-3 fw-bold text-primary" id="statAvg">-</div>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="card text-center p-3 shadow-sm">
+                    <div class="text-muted small">Điểm cao nhất</div>
+                    <div class="fs-3 fw-bold text-success" id="statMax">-</div>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="card text-center p-3 shadow-sm">
+                    <div class="text-muted small">Điểm thấp nhất</div>
+                    <div class="fs-3 fw-bold text-danger" id="statMin">-</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card p-3 shadow-sm mb-4">
+            <h6 class="fw-semibold">Phổ điểm (số sinh viên theo khoảng điểm)</h6>
+            <div style="position: relative; height: 320px;">
+                <canvas id="distChart"></canvas>
+            </div>
+        </div>
+
+        <div class="card p-3 shadow-sm mb-4">
+            <h6 class="fw-semibold">Tỷ lệ làm đúng theo từng câu hỏi (câu khó nhất ở trên cùng)</h6>
+            <div class="small text-muted mb-2">
+                <span class="badge" style="background:#dc3545">&lt; 50%</span>
+                <span class="badge text-dark" style="background:#ffc107">50% - 70%</span>
+                <span class="badge" style="background:#198754">&ge; 70%</span>
+            </div>
+            <div id="accWrap" style="position: relative; height: 320px;">
+                <canvas id="accChart"></canvas>
+            </div>
+            <div id="accEmpty" class="text-muted d-none">Chưa có dữ liệu chi tiết từng câu trả lời cho kỳ thi này.</div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    var select = document.getElementById('examSelect');
+    var statusMsg = document.getElementById('statusMsg');
+    var reportArea = document.getElementById('reportArea');
+    var distChart = null;
+    var accChart = null;
+
+    function showStatus(text, kind) {
+        statusMsg.className = 'alert alert-' + (kind || 'secondary');
+        statusMsg.textContent = text;
+    }
+    function hideStatus() { statusMsg.className = 'alert d-none'; }
+
+    function num(v, digits) {
+        var n = Number(v);
+        return isNaN(n) ? '-' : n.toFixed(digits);
+    }
+
+    function renderSummary(s) {
+        document.getElementById('statTotal').textContent = s.total_submissions;
+        document.getElementById('statAvg').textContent = num(s.avg_score, 2);
+        document.getElementById('statMax').textContent = num(s.max_score, 2);
+        document.getElementById('statMin').textContent = num(s.min_score, 2);
+    }
+
+    function renderDistribution(rows) {
+        if (distChart) distChart.destroy();
+        distChart = new Chart(document.getElementById('distChart'), {
+            type: 'bar',
+            data: {
+                labels: rows.map(function (r) { return r.score_range; }),
+                datasets: [{
+                    label: 'Số sinh viên',
+                    data: rows.map(function (r) { return r.student_count; }),
+                    backgroundColor: ['#dc3545', '#fd7e14', '#ffc107', '#20c997', '#198754'],
+                    borderRadius: 4
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            afterLabel: function (ctx) {
+                                return 'Tỷ lệ: ' + num(rows[ctx.dataIndex].percentage, 2) + '%';
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    y: { beginAtZero: true, ticks: { precision: 0 }, title: { display: true, text: 'Số sinh viên' } },
+                    x: { title: { display: true, text: 'Khoảng điểm (thang 10)' } }
+                }
+            }
+        });
+    }
+
+    function colorFor(rate) {
+        if (rate < 50) return '#dc3545';
+        if (rate < 70) return '#ffc107';
+        return '#198754';
+    }
+
+    function renderAccuracy(rows) {
+        var wrap = document.getElementById('accWrap');
+        var empty = document.getElementById('accEmpty');
+        if (accChart) { accChart.destroy(); accChart = null; }
+        if (!rows.length) {
+            wrap.classList.add('d-none');
+            empty.classList.remove('d-none');
+            return;
+        }
+        empty.classList.add('d-none');
+        wrap.classList.remove('d-none');
+        wrap.style.height = Math.max(320, rows.length * 30 + 80) + 'px';
+
+        accChart = new Chart(document.getElementById('accChart'), {
+            type: 'bar',
+            data: {
+                labels: rows.map(function (r) { return 'Câu #' + r.question_id; }),
+                datasets: [{
+                    label: 'Tỷ lệ đúng (%)',
+                    data: rows.map(function (r) { return r.correct_rate; }),
+                    backgroundColor: rows.map(function (r) { return colorFor(Number(r.correct_rate)); }),
+                    borderRadius: 4
+                }]
+            },
+            options: {
+                indexAxis: 'y',
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            title: function (items) {
+                                var text = rows[items[0].dataIndex].question_content || '';
+                                return text.length > 90 ? text.slice(0, 90) + '...' : text;
+                            },
+                            label: function (ctx) {
+                                var r = rows[ctx.dataIndex];
+                                return 'Đúng ' + r.correct_count + '/' + r.total_attempts +
+                                       ' (' + num(r.correct_rate, 2) + '%)';
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: { min: 0, max: 100, title: { display: true, text: 'Tỷ lệ làm đúng (%)' } }
+                }
+            }
+        });
+    }
+
+    function loadReport(examId) {
+        showStatus('Đang tải dữ liệu...', 'secondary');
+        reportArea.classList.add('d-none');
+        fetch('/reports/api/exam/' + encodeURIComponent(examId), { credentials: 'same-origin' })
+            .then(function (res) {
+                return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+            })
+            .then(function (r) {
+                if (!r.ok) {
+                    showStatus(r.body.error || 'Không tải được dữ liệu.', 'danger');
+                    return;
+                }
+                var d = r.body;
+                if (!d.summary.total_submissions) {
+                    showStatus('Kỳ thi này chưa có bài nộp nào để thống kê.', 'warning');
+                    return;
+                }
+                hideStatus();
+                reportArea.classList.remove('d-none');
+                renderSummary(d.summary);
+                renderDistribution(d.distribution);
+                renderAccuracy(d.accuracy);
+            })
+            .catch(function () {
+                showStatus('Lỗi kết nối máy chủ. Vui lòng thử lại.', 'danger');
+            });
+    }
+
+    if (select) {
+        select.addEventListener('change', function () {
+            if (select.value) {
+                window.location.href = '/reports/?exam_id=' + encodeURIComponent(select.value);
+            }
+        });
+        if (select.value) {
+            loadReport(select.value);
+        } else {
+            showStatus('Hãy chọn một kỳ thi để xem biểu đồ.', 'info');
+        }
+    }
+})();
+</script>
+</body>
+</html>
