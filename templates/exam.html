@@ -8,8 +8,9 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-    <div class="container exam-container">
-        <h1>{{ exam.exam_name }}</h1>
+    <div class="container exam-container" style="user-select: none;">
+        <div id="warning" class="message" style="display: none;"></div>
+        <h1>{{ exam.title }}</h1>
         <p>Mã sinh viên: {{ student_id }}</p>
 
         <h2 id="timer" style="color: red;">
@@ -21,6 +22,8 @@
               method="POST">
 
             <input type="hidden" name="student_id" value="{{ student_id }}">
+            <input type="hidden" name="is_auto_submitted" id="autoFlag" value="0">
+            <input type="hidden" name="tab_switch_count" id="tabCount" value="0">
 
             {% for question in questions %}
                 <div class="question">
@@ -56,11 +59,12 @@
 
         let submitted = false;
 
-        function submitAutomatically() {
+        function submitAutomatically(reason) {
             if (submitted) return;
 
             submitted = true;
-            timer.textContent = "Đã hết giờ! Đang nộp bài...";
+            document.getElementById("autoFlag").value = "1";
+            timer.textContent = reason || "Đã hết giờ! Đang nộp bài...";
             submitBtn.disabled = true;
             form.submit();
         }
@@ -80,6 +84,18 @@
 
             remaining--;
         }
+
+        // Chống gian lận: rời tab 3 lần thì tự nộp bài
+        const warning = document.getElementById("warning");
+        let violations = 0;
+        document.addEventListener("visibilitychange", function() {
+            if (!document.hidden || submitted) return;
+            violations++;
+            document.getElementById("tabCount").value = violations;
+            warning.style.display = "block";
+            warning.textContent = "Bạn vừa rời màn hình làm bài. Số lần vi phạm: " + violations + "/3";
+            if (violations >= 3) submitAutomatically("Vi phạm 3 lần! Đang nộp bài...");
+        });
 
         form.addEventListener("submit", function() {
             if (submitted) return;

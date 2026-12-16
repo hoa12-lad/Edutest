@@ -116,6 +116,28 @@
           </td>
           <td><strong>{{ q.correct_answer }}</strong></td>
           <td>
+            <details>
+              <summary>Sửa</summary>
+              <form method="POST" action="{{ url_for('questions.edit_question', question_id=q.question_id) }}">
+                <input type="text" name="topic" value="{{ q.topic }}" placeholder="Chủ đề">
+                <select name="difficulty">
+                  {% for d in ['easy', 'medium', 'hard'] %}
+                  <option value="{{ d }}" {% if q.difficulty == d %}selected{% endif %}>{{ d }}</option>
+                  {% endfor %}
+                </select>
+                <textarea name="content" required>{{ q.content }}</textarea>
+                <input type="text" name="option_a" value="{{ q.option_a }}" required>
+                <input type="text" name="option_b" value="{{ q.option_b }}" required>
+                <input type="text" name="option_c" value="{{ q.option_c }}" required>
+                <input type="text" name="option_d" value="{{ q.option_d }}" required>
+                <select name="correct_answer">
+                  {% for a in ['A', 'B', 'C', 'D'] %}
+                  <option value="{{ a }}" {% if q.correct_answer == a %}selected{% endif %}>{{ a }}</option>
+                  {% endfor %}
+                </select>
+                <button type="submit">Lưu</button>
+              </form>
+            </details>
             <form method="POST" action="{{ url_for('questions.delete_question', question_id=q.question_id) }}" class="inline-form">
               <button type="submit">Xóa</button>
             </form>

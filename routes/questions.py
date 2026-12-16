@@ -1,6 +1,9 @@
 import csv
 import io
-from flask import Blueprint, render_template, request, redirect, url_for, flash
+from flask import Blueprint, render_template, request, redirect, url_for, flash, session
+
+from db import fetch_all, get_db_connection
+from routes.auth import role_required
 
 questions_bp = Blueprint("questions", __name__, url_prefix="/questions")
 
@@ -16,29 +19,17 @@ REQUIRED_IMPORT_COLUMNS = [
 ]
 
 
-def get_sql_connection():
-    # Nạp pyodbc khi cần để app vẫn khởi động được trên máy chặn/không có thư viện này
-    import pyodbc
-
-    conn_str = (
-        "DRIVER={ODBC Driver 17 for SQL Server};"
-        "SERVER=localhost;"
-        "DATABASE=edutest;"
-        "Trusted_Connection=yes;"
-    )
-    return pyodbc.connect(conn_str, timeout=5)
-
-
 @questions_bp.route("/")
+@role_required("teacher", "admin")
 def question_list():
     topic = request.args.get("topic", "").strip()
     difficulty = request.args.get("difficulty", "").strip().lower()
     keyword = request.args.get("q", "").strip()
 
     sql = """
-        SELECT question_id, topic, difficulty, content,
+        SELECT id AS question_id, topic, difficulty, content,
                option_a, option_b, option_c, option_d,
-               correct_answer, created_at
+               correct_option AS correct_answer, created_at
         FROM questions
         WHERE 1=1
     """
@@ -56,14 +47,13 @@ def question_list():
         sql += " AND content LIKE ?"
         params.append(f"%{keyword}%")
 
-    sql += " ORDER BY question_id DESC"
+    sql += " ORDER BY id DESC"
 
-    conn = get_sql_connection()
+    conn = get_db_connection()
     cursor = conn.cursor()
     try:
         cursor.execute(sql, params)
-        columns = [col[0] for col in cursor.description]
-        questions = [dict(zip(columns, row)) for row in cursor.fetchall()]
+        questions = fetch_all(cursor)
         return render_template(
             "questions.html",
             questions=questions,
@@ -77,6 +67,7 @@ def question_list():
 
 
 @questions_bp.route("/add", methods=["POST"])
+@role_required("teacher", "admin")
 def add_question():
     topic = request.form.get("topic", "Tin học").strip() or "Tin học"
     difficulty = request.form.get("difficulty", "medium").strip().lower()
@@ -94,16 +85,16 @@ def add_question():
         flash("Vui lòng nhập đầy đủ nội dung câu hỏi, 4 đáp án và chọn đáp án đúng (A, B, C hoặc D).")
         return redirect(url_for("questions.question_list"))
 
-    conn = get_sql_connection()
+    conn = get_db_connection()
     cursor = conn.cursor()
     try:
         cursor.execute(
             """
             INSERT INTO questions
-            (topic, difficulty, content, option_a, option_b, option_c, option_d, correct_answer)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (topic, difficulty, content, option_a, option_b, option_c, option_d, correct_option, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (topic, difficulty, content, option_a, option_b, option_c, option_d, correct_answer),
+            (topic, difficulty, content, option_a, option_b, option_c, option_d, correct_answer, session["user_id"]),
         )
         conn.commit()
         flash("Đã thêm câu hỏi mới vào ngân hàng câu hỏi.")
@@ -118,6 +109,7 @@ def add_question():
 
 
 @questions_bp.route("/edit/<int:question_id>", methods=["POST"])
+@role_required("teacher", "admin")
 def edit_question(question_id):
     topic = request.form.get("topic", "Tin học").strip() or "Tin học"
     difficulty = request.form.get("difficulty", "medium").strip().lower()
@@ -135,7 +127,7 @@ def edit_question(question_id):
         flash("Thông tin chỉnh sửa chưa hợp lệ.")
         return redirect(url_for("questions.question_list"))
 
-    conn = get_sql_connection()
+    conn = get_db_connection()
     cursor = conn.cursor()
     try:
         cursor.execute(
@@ -148,8 +140,8 @@ def edit_question(question_id):
                 option_b = ?,
                 option_c = ?,
                 option_d = ?,
-                correct_answer = ?
-            WHERE question_id = ?
+                correct_option = ?
+            WHERE id = ?
             """,
             (topic, difficulty, content, option_a, option_b, option_c, option_d, correct_answer, question_id),
         )
@@ -166,16 +158,18 @@ def edit_question(question_id):
 
 
 @questions_bp.route("/delete/<int:question_id>", methods=["POST"])
+@role_required("teacher", "admin")
 def delete_question(question_id):
-    conn = get_sql_connection()
+    conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        cursor.execute("DELETE FROM questions WHERE question_id = ?", (question_id,))
+        cursor.execute("DELETE FROM questions WHERE id = ?", (question_id,))
         conn.commit()
         flash("Đã xóa câu hỏi khỏi ngân hàng.")
     except Exception as exc:
         conn.rollback()
-        flash(f"Lỗi khi xóa câu hỏi: {exc}")
+        flash("Không xóa được: câu hỏi này đã được dùng trong đề thi.")
+        print(f"Lỗi xóa câu hỏi {question_id}: {exc}")
     finally:
         cursor.close()
         conn.close()
@@ -258,6 +252,7 @@ def _extract_question_rows(file_storage):
 
 
 @questions_bp.route("/import", methods=["POST"])
+@role_required("teacher", "admin")
 def import_questions():
     file = request.files.get("file")
     if not file or not file.filename:
@@ -276,16 +271,16 @@ def import_questions():
             flash(err)
         return redirect(url_for("questions.question_list"))
 
-    conn = get_sql_connection()
+    conn = get_db_connection()
     cursor = conn.cursor()
     try:
         cursor.executemany(
             """
             INSERT INTO questions
-            (topic, difficulty, content, option_a, option_b, option_c, option_d, correct_answer)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (topic, difficulty, content, option_a, option_b, option_c, option_d, correct_option, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            valid_items,
+            [item + (session["user_id"],) for item in valid_items],
         )
         conn.commit()
         flash(f"Đã nhập thành công {len(valid_items)} câu hỏi vào ngân hàng.")

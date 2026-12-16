@@ -2,67 +2,24 @@ import random
 import string
 from flask import Blueprint, request, jsonify, session
 
+from db import fetch_all, fetch_one, get_db_connection
+
 classes_bp = Blueprint("classes", __name__, url_prefix="/api/classes")
 
 
 def _get_current_user():
-    """
-    Lấy user hiện tại từ session (ưu tiên), có fallback qua header khi test API nhanh.
-    """
+    """Chỉ lấy người dùng từ session đã đăng nhập."""
     user_id = session.get("user_id")
-    role = session.get("role")
-
-    if user_id is None:
-        header_uid = request.headers.get("X-User-Id")
-        header_role = request.headers.get("X-User-Role")
-        if header_uid and header_uid.isdigit():
-            user_id = int(header_uid)
-            role = header_role or "student"
-
     if user_id is None:
         return None
-    return {"id": int(user_id), "role": role}
+    return {"id": int(user_id), "role": session.get("role")}
 
 
-def _get_conn():
-    """
-    Tự động dùng kết nối DB của app.py nếu có, tránh phụ thuộc cứng vào 1 driver.
-    """
-    from app import get_db_connection
-    return get_db_connection()
-
-
-def _is_mysql(conn):
-    return "mysql" in type(conn).__module__.lower()
-
-
-def _sql(conn, query):
-    return query if _is_mysql(conn) else query.replace("%s", "?")
-
-
-def _rows_to_dicts(cursor, rows):
-    if not rows:
-        return []
-    if isinstance(rows[0], dict):
-        return rows
-    cols = [col[0] for col in cursor.description]
-    return [dict(zip(cols, r)) for r in rows]
-
-
-def _row_to_dict(cursor, row):
-    if row is None:
-        return None
-    if isinstance(row, dict):
-        return row
-    cols = [col[0] for col in cursor.description]
-    return dict(zip(cols, row))
-
-
-def _generate_unique_code(cursor, conn, length=6):
+def _generate_unique_code(cursor, length=6):
     alphabet = string.ascii_uppercase + string.digits
     while True:
         code = "".join(random.choices(alphabet, k=length))
-        cursor.execute(_sql(conn, "SELECT id FROM classes WHERE class_code = %s"), (code,))
+        cursor.execute("SELECT id FROM classes WHERE class_code = ?", (code,))
         if not cursor.fetchone():
             return code
 
@@ -81,30 +38,20 @@ def create_class():
     if not class_name:
         return jsonify({"error": "Tên lớp học (class_name) không được để trống"}), 400
 
-    conn = _get_conn()
+    conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        class_code = _generate_unique_code(cursor, conn)
+        class_code = _generate_unique_code(cursor)
 
-        if _is_mysql(conn):
-            cursor.execute(
-                """
-                INSERT INTO classes (class_code, class_name, teacher_id)
-                VALUES (%s, %s, %s)
-                """,
-                (class_code, class_name, user["id"])
-            )
-            class_id = cursor.lastrowid
-        else:
-            cursor.execute(
-                """
-                INSERT INTO classes (class_code, class_name, teacher_id)
-                OUTPUT INSERTED.id
-                VALUES (?, ?, ?)
-                """,
-                (class_code, class_name, user["id"])
-            )
-            class_id = cursor.fetchone()[0]
+        cursor.execute(
+            """
+            INSERT INTO classes (class_code, class_name, teacher_id)
+            OUTPUT INSERTED.id
+            VALUES (?, ?, ?)
+            """,
+            (class_code, class_name, user["id"])
+        )
+        class_id = cursor.fetchone()[0]
 
         conn.commit()
         return jsonify({
@@ -133,19 +80,19 @@ def regenerate_invite_code(class_id):
     if user["role"] not in ("teacher", "admin"):
         return jsonify({"error": "Không có quyền sinh mã mời"}), 403
 
-    conn = _get_conn()
+    conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        cursor.execute(_sql(conn, "SELECT * FROM classes WHERE id = %s"), (class_id,))
-        cls = _row_to_dict(cursor, cursor.fetchone())
+        cursor.execute("SELECT * FROM classes WHERE id = ?", (class_id,))
+        cls = fetch_one(cursor)
         if not cls:
             return jsonify({"error": "Không tìm thấy lớp học"}), 404
         if user["role"] != "admin" and cls["teacher_id"] != user["id"]:
             return jsonify({"error": "Bạn không phải giáo viên phụ trách lớp này"}), 403
 
-        new_code = _generate_unique_code(cursor, conn)
+        new_code = _generate_unique_code(cursor)
         cursor.execute(
-            _sql(conn, "UPDATE classes SET class_code = %s WHERE id = %s"),
+            "UPDATE classes SET class_code = ? WHERE id = ?",
             (new_code, class_id)
         )
         conn.commit()
@@ -180,22 +127,22 @@ def request_join_class():
     if not class_code:
         return jsonify({"error": "Vui lòng nhập mã mời (class_code)"}), 400
 
-    conn = _get_conn()
+    conn = get_db_connection()
     cursor = conn.cursor()
     try:
         cursor.execute(
-            _sql(conn, "SELECT id, class_name, teacher_id FROM classes WHERE class_code = %s"),
+            "SELECT id, class_name, teacher_id FROM classes WHERE class_code = ?",
             (class_code,)
         )
-        cls = _row_to_dict(cursor, cursor.fetchone())
+        cls = fetch_one(cursor)
         if not cls:
             return jsonify({"error": "Mã mời lớp không tồn tại"}), 404
 
         cursor.execute(
-            _sql(conn, "SELECT id, status FROM class_members WHERE class_id = %s AND student_id = %s"),
+            "SELECT id, status FROM class_members WHERE class_id = ? AND student_id = ?",
             (cls["id"], user["id"])
         )
-        existing = _row_to_dict(cursor, cursor.fetchone())
+        existing = fetch_one(cursor)
 
         if existing:
             if existing["status"] == "approved":
@@ -205,7 +152,7 @@ def request_join_class():
 
             # Nếu từng bị rejected thì cho gửi lại trạng thái pending
             cursor.execute(
-                _sql(conn, "UPDATE class_members SET status = 'pending' WHERE id = %s"),
+                "UPDATE class_members SET status = 'pending' WHERE id = ?",
                 (existing["id"],)
             )
             conn.commit()
@@ -214,25 +161,15 @@ def request_join_class():
                 "data": {"class_id": cls["id"], "class_name": cls["class_name"], "status": "pending"}
             }), 200
 
-        if _is_mysql(conn):
-            cursor.execute(
-                """
-                INSERT INTO class_members (class_id, student_id, status)
-                VALUES (%s, %s, 'pending')
-                """,
-                (cls["id"], user["id"])
-            )
-            member_id = cursor.lastrowid
-        else:
-            cursor.execute(
-                """
-                INSERT INTO class_members (class_id, student_id, status)
-                OUTPUT INSERTED.id
-                VALUES (?, ?, 'pending')
-                """,
-                (cls["id"], user["id"])
-            )
-            member_id = cursor.fetchone()[0]
+        cursor.execute(
+            """
+            INSERT INTO class_members (class_id, student_id, status)
+            OUTPUT INSERTED.id
+            VALUES (?, ?, 'pending')
+            """,
+            (cls["id"], user["id"])
+        )
+        member_id = cursor.fetchone()[0]
 
         conn.commit()
         return jsonify({
@@ -263,11 +200,11 @@ def list_class_members(class_id):
 
     status_filter = (request.args.get("status") or "").strip().lower()
 
-    conn = _get_conn()
+    conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        cursor.execute(_sql(conn, "SELECT id, teacher_id, class_name FROM classes WHERE id = %s"), (class_id,))
-        cls = _row_to_dict(cursor, cursor.fetchone())
+        cursor.execute("SELECT id, teacher_id, class_name FROM classes WHERE id = ?", (class_id,))
+        cls = fetch_one(cursor)
         if not cls:
             return jsonify({"error": "Không tìm thấy lớp học"}), 404
         if user["role"] != "admin" and cls["teacher_id"] != user["id"]:
@@ -278,16 +215,16 @@ def list_class_members(class_id):
                    u.username, u.full_name, u.email
             FROM class_members cm
             JOIN users u ON cm.student_id = u.id
-            WHERE cm.class_id = %s
+            WHERE cm.class_id = ?
         """
         params = [class_id]
         if status_filter in ("pending", "approved", "rejected"):
-            base_sql += " AND cm.status = %s"
+            base_sql += " AND cm.status = ?"
             params.append(status_filter)
         base_sql += " ORDER BY cm.joined_at DESC"
 
-        cursor.execute(_sql(conn, base_sql), tuple(params))
-        members = _rows_to_dicts(cursor, cursor.fetchall())
+        cursor.execute(base_sql, tuple(params))
+        members = fetch_all(cursor)
 
         return jsonify({
             "class_id": class_id,
@@ -318,26 +255,26 @@ def review_student_request(class_id, student_id):
     if decision not in ("approved", "rejected"):
         return jsonify({"error": "Trạng thái duyệt phải là 'approved' hoặc 'rejected'"}), 400
 
-    conn = _get_conn()
+    conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        cursor.execute(_sql(conn, "SELECT id, teacher_id FROM classes WHERE id = %s"), (class_id,))
-        cls = _row_to_dict(cursor, cursor.fetchone())
+        cursor.execute("SELECT id, teacher_id FROM classes WHERE id = ?", (class_id,))
+        cls = fetch_one(cursor)
         if not cls:
             return jsonify({"error": "Không tìm thấy lớp học"}), 404
         if user["role"] != "admin" and cls["teacher_id"] != user["id"]:
             return jsonify({"error": "Bạn không phải giáo viên phụ trách lớp này"}), 403
 
         cursor.execute(
-            _sql(conn, "SELECT id, status FROM class_members WHERE class_id = %s AND student_id = %s"),
+            "SELECT id, status FROM class_members WHERE class_id = ? AND student_id = ?",
             (class_id, student_id)
         )
-        member = _row_to_dict(cursor, cursor.fetchone())
+        member = fetch_one(cursor)
         if not member:
             return jsonify({"error": "Không tìm thấy yêu cầu tham gia lớp của học sinh này"}), 404
 
         cursor.execute(
-            _sql(conn, "UPDATE class_members SET status = %s WHERE class_id = %s AND student_id = %s"),
+            "UPDATE class_members SET status = ? WHERE class_id = ? AND student_id = ?",
             (decision, class_id, student_id)
         )
         conn.commit()
