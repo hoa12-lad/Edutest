@@ -1,5 +1,7 @@
 from typing import Any, Dict, List, Optional
 
+from db import fetch_all, fetch_one
+
 
 def get_exam_summary(
     cursor: Any,
@@ -22,11 +24,11 @@ def get_exam_summary(
         LEFT JOIN submissions s
             ON s.exam_id = e.id
             AND s.score IS NOT NULL
-        WHERE e.id = %s
+        WHERE e.id = ?
         GROUP BY e.id, e.title
     """
     cursor.execute(sql, (exam_id,))
-    return cursor.fetchone()
+    return fetch_one(cursor)
 
 
 def get_score_distribution(
@@ -40,7 +42,7 @@ def get_score_distribution(
     _ = class_id
     sql = """
         WITH score_buckets AS (
-            SELECT 1 AS bucket_order, 'Dưới 5.0' AS score_range, 0.0 AS min_score, 4.999 AS max_score
+            SELECT 1 AS bucket_order, N'Dưới 5.0' AS score_range, 0.0 AS min_score, 4.999 AS max_score
             UNION ALL
             SELECT 2, '5.0 - 6.4', 5.0, 6.499
             UNION ALL
@@ -54,7 +56,7 @@ def get_score_distribution(
             SELECT s.score
             FROM submissions s
             JOIN exams e ON s.exam_id = e.id
-            WHERE e.id = %s
+            WHERE e.id = ?
               AND s.score IS NOT NULL
         ),
         bucket_counts AS (
@@ -83,7 +85,7 @@ def get_score_distribution(
         ORDER BY bc.bucket_order ASC
     """
     cursor.execute(sql, (exam_id,))
-    return cursor.fetchall()
+    return fetch_all(cursor)
 
 
 def get_question_accuracy(
@@ -123,9 +125,9 @@ def get_question_accuracy(
             ON sa.submission_id = s.id
         JOIN exams e
             ON s.exam_id = e.id
-        WHERE e.id = %s
+        WHERE e.id = ?
         GROUP BY q.id, q.content
         ORDER BY correct_rate ASC, q.id ASC
     """
     cursor.execute(sql, (exam_id,))
-    return cursor.fetchall()
+    return fetch_all(cursor)

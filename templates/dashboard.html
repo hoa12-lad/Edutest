@@ -30,6 +30,7 @@
             <a href="{{ url_for('auth.teacher_panel') }}" class="btn btn-success">Khu vực Giáo viên</a>
             <a href="{{ url_for('auth.student_panel') }}" class="btn btn-info text-white">Khu vực Học sinh</a>
             {% if session.get('role') in ('teacher', 'admin') %}
+            <a href="{{ url_for('questions.question_list') }}" class="btn btn-warning">Ngân hàng câu hỏi</a>
             <a href="{{ url_for('reports.report_page') }}" class="btn btn-primary">Báo cáo thống kê</a>
             {% endif %}
         </div>

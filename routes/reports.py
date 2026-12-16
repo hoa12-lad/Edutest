@@ -5,13 +5,12 @@
 
 Dữ liệu lấy từ các truy vấn ED-11 trong routes/reports_queries.py.
 """
-import os
 from datetime import date, datetime
 from decimal import Decimal
 
-import mysql.connector
 from flask import Blueprint, jsonify, render_template, request, session
 
+from db import fetch_all, get_db_connection
 from routes.auth import role_required
 from routes.reports_queries import (
     get_exam_summary,
@@ -22,17 +21,6 @@ from routes.reports_queries import (
 reports_bp = Blueprint("reports", __name__, url_prefix="/reports")
 
 REPORT_ROLES = ("teacher", "admin")
-
-
-def _get_conn():
-    return mysql.connector.connect(
-        host=os.getenv("DB_HOST", "127.0.0.1"),
-        port=int(os.getenv("DB_PORT", "3306")),
-        user=os.getenv("DB_USER", "root"),
-        password=os.getenv("DB_PASSWORD", "123456"),
-        database=os.getenv("DB_NAME", "edutest"),
-        charset="utf8mb4",
-    )
 
 
 def _plain(value):
@@ -53,8 +41,8 @@ def _plain(value):
 def report_page():
     selected_exam_id = request.args.get("exam_id", type=int)
 
-    conn = _get_conn()
-    cursor = conn.cursor(dictionary=True)
+    conn = get_db_connection()
+    cursor = conn.cursor()
     try:
         cursor.execute(
             """
@@ -66,7 +54,7 @@ def report_page():
             ORDER BY e.id DESC
             """
         )
-        exams = cursor.fetchall()
+        exams = fetch_all(cursor)
     finally:
         cursor.close()
         conn.close()
@@ -86,8 +74,8 @@ def exam_stats(exam_id):
     if session.get("role") not in REPORT_ROLES:
         return jsonify({"error": "Bạn không có quyền xem báo cáo."}), 403
 
-    conn = _get_conn()
-    cursor = conn.cursor(dictionary=True)
+    conn = get_db_connection()
+    cursor = conn.cursor()
     try:
         summary = get_exam_summary(cursor, exam_id)
         if not summary:

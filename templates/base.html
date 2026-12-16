@@ -8,8 +8,8 @@
 <body>
   <nav>
     <a href="{{ url_for('home') }}">Trang chủ</a>
-    <a href="{{ url_for('teacher_dashboard') }}">Khu vực GV/Admin</a>
-    <a href="{{ url_for('student_exam') }}">Khu vực Làm bài</a>
+    <a href="{{ url_for('auth.teacher_panel') }}">Khu vực GV/Admin</a>
+    <a href="{{ url_for('auth.student_panel') }}">Khu vực Làm bài</a>
 
     {% if current_user %}
       <span>
