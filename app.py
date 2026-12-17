@@ -1,6 +1,11 @@
+
 import os
 from dotenv import load_dotenv
-from flask import Flask, flash, redirect, render_template, request, session, url_for
+from flask import (
+    Flask, flash, redirect, render_template,
+    request, session, url_for, jsonify
+)
+
 from config import Config
 from db import fetch_all, fetch_one, get_db_connection
 from routes.auth import auth_bp, role_required
@@ -13,15 +18,19 @@ load_dotenv()
 app = Flask(__name__)
 app.config.from_object(Config)
 app.secret_key = os.getenv("SECRET_KEY", "edutest-secret-key")
+
 app.register_blueprint(auth_bp)
-app.register_blueprint(questions_bp)  # url_prefix="/questions" đã khai báo trong routes/questions.py
+app.register_blueprint(questions_bp)
 app.register_blueprint(classes_bp)
 app.register_blueprint(reports_bp)
+
+SUBMIT_GRACE_SECONDS = 15
 
 
 def get_current_user():
     if "user_id" not in session:
         return None
+
     return {
         "id": session.get("user_id"),
         "username": session.get("username"),
@@ -47,259 +56,545 @@ def forbidden(_error):
     )
 
 
-# Số giây bù cho độ trễ mạng khi nộp bài sát giờ
-SUBMIT_GRACE_SECONDS = 15
-
-
-def resolve_student_id(cursor, code):
-    """Tìm (hoặc tạo) học sinh theo mã sinh viên, trả về users.id."""
-    code = code[:50]
-    cursor.execute("SELECT id FROM users WHERE username = ?", (code,))
-    row = cursor.fetchone()
-    if row:
-        return row[0]
-    cursor.execute(
-        """
-        INSERT INTO users (username, password_hash, full_name, email, role)
-        OUTPUT INSERTED.id
-        VALUES (?, ?, ?, ?, 'student')
-        """,
-        (code, "default_hash", f"Sinh vien {code}"[:100], f"{code}@edutest.local"),
-    )
-    return cursor.fetchone()[0]
-
-
 def get_exam(cursor, exam_id):
     cursor.execute(
         """
-        SELECT id AS exam_id, title, created_at,
-               DATEDIFF(SECOND, GETDATE(), DATEADD(MINUTE, duration_minutes, created_at))
-                   AS remaining_seconds
+        SELECT
+            id AS exam_id,
+            title,
+            duration_minutes,
+            total_questions,
+            created_at
         FROM exams
         WHERE id = ?
         """,
-        (exam_id,),
+        (exam_id,)
     )
     return fetch_one(cursor)
 
 
-def already_submitted(cursor, exam_id, student_code):
+def get_exam_questions(cursor, exam_id):
     cursor.execute(
         """
-        SELECT s.id FROM submissions s
-        JOIN users u ON u.id = s.student_id
-        WHERE s.exam_id = ? AND u.username = ?
+        SELECT
+            q.id AS question_id,
+            q.content,
+            q.option_a,
+            q.option_b,
+            q.option_c,
+            q.option_d,
+            q.correct_option,
+            eq.question_order
+        FROM exam_questions eq
+        JOIN questions q
+            ON q.id = eq.question_id
+        WHERE eq.exam_id = ?
+        ORDER BY eq.question_order, q.id
         """,
-        (exam_id, student_code[:50]),
+        (exam_id,)
+    )
+    return fetch_all(cursor)
+
+
+def get_submission(cursor, exam_id, student_id):
+    cursor.execute(
+        """
+        SELECT
+            s.id,
+            s.started_at,
+            s.submitted_at,
+            s.tab_switch_count,
+            DATEDIFF(
+                SECOND,
+                GETDATE(),
+                DATEADD(MINUTE, e.duration_minutes, s.started_at)
+            ) AS remaining_seconds
+        FROM submissions s
+        JOIN exams e ON e.id = s.exam_id
+        WHERE s.exam_id = ?
+          AND s.student_id = ?
+          AND s.submitted_at IS NULL
+        ORDER BY s.id DESC
+        """,
+        (exam_id, student_id)
+    )
+    return fetch_one(cursor)
+
+
+def already_submitted(cursor, exam_id, student_id):
+    cursor.execute(
+        """
+        SELECT TOP 1 id
+        FROM submissions
+        WHERE exam_id = ?
+          AND student_id = ?
+          AND submitted_at IS NOT NULL
+        """,
+        (exam_id, student_id)
     )
     return cursor.fetchone() is not None
 
 
+def get_saved_answers(cursor, submission_id):
+    cursor.execute(
+        """
+        SELECT question_id, selected_option
+        FROM submission_answers
+        WHERE submission_id = ?
+        """,
+        (submission_id,)
+    )
+
+    rows = fetch_all(cursor)
+    return {
+        row["question_id"]: row["selected_option"]
+        for row in rows
+    }
+
+
+def save_answer(cursor, submission_id, question_id, selected, is_correct):
+    cursor.execute(
+        """
+        SELECT id
+        FROM submission_answers
+        WHERE submission_id = ?
+          AND question_id = ?
+        """,
+        (submission_id, question_id)
+    )
+
+    existing = cursor.fetchone()
+
+    if existing:
+        cursor.execute(
+            """
+            UPDATE submission_answers
+            SET selected_option = ?, is_correct = ?
+            WHERE submission_id = ?
+              AND question_id = ?
+            """,
+            (selected, is_correct, submission_id, question_id)
+        )
+    else:
+        cursor.execute(
+            """
+            INSERT INTO submission_answers
+                (submission_id, question_id, selected_option, is_correct)
+            VALUES (?, ?, ?, ?)
+            """,
+            (submission_id, question_id, selected, is_correct)
+        )
+
+
+def parse_tab_count(value):
+    try:
+        return max(0, min(int(value), 1000))
+    except (TypeError, ValueError):
+        return 0
+
+
+def finalize_submission(
+    cursor,
+    submission,
+    questions,
+    form_data=None,
+    is_auto=False,
+    tab_switch_count=0
+):
+    """
+    Chấm điểm ở máy chủ và hoàn tất lượt thi.
+    Đáp án đã tự lưu được dùng nếu form không gửi đáp án.
+    """
+    form_data = form_data or {}
+    submission_id = submission["id"]
+
+    saved_answers = get_saved_answers(cursor, submission_id)
+
+    correct_count = 0
+    wrong_count = 0
+    blank_count = 0
+
+    for question in questions:
+        question_id = question["question_id"]
+        field_name = f"question_{question_id}"
+
+        if field_name in form_data:
+            selected = form_data.get(field_name, "").strip().upper()
+        else:
+            selected = saved_answers.get(question_id) or ""
+
+        if selected not in ("A", "B", "C", "D"):
+            selected = None
+
+        correct_option = (question["correct_option"] or "").strip().upper()
+        is_correct = 1 if selected and selected == correct_option else 0
+
+        if is_correct:
+            correct_count += 1
+        elif selected is None:
+            blank_count += 1
+        else:
+            wrong_count += 1
+
+        save_answer(
+            cursor,
+            submission_id,
+            question_id,
+            selected,
+            is_correct
+        )
+
+    total_questions = len(questions)
+    score = (
+        round(correct_count * 10 / total_questions, 2)
+        if total_questions > 0 else 0
+    )
+
+    tab_switch_count = max(
+        parse_tab_count(submission.get("tab_switch_count")),
+        parse_tab_count(tab_switch_count)
+    )
+
+    cursor.execute(
+        """
+        UPDATE submissions
+        SET
+            submitted_at = GETDATE(),
+            score = ?,
+            tab_switch_count = ?,
+            is_auto_submitted = ?
+        WHERE id = ?
+          AND submitted_at IS NULL
+        """,
+        (
+            score,
+            tab_switch_count,
+            1 if is_auto else 0,
+            submission_id
+        )
+    )
+
+    if cursor.rowcount != 1:
+        raise RuntimeError("Lượt thi đã được nộp trước đó.")
+
+    return {
+        "score": score,
+        "correct_count": correct_count,
+        "wrong_count": wrong_count,
+        "blank_count": blank_count,
+        "total_questions": total_questions,
+        "submission_id": submission_id,
+    }
+
+
 @app.route("/")
+@role_required("student", "teacher", "admin")
 def home():
-    return render_template("index.html")
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    try:
+        cursor.execute(
+            """
+            SELECT
+                id AS exam_id,
+                title,
+                duration_minutes,
+                total_questions
+            FROM exams
+            ORDER BY created_at DESC
+            """
+        )
+
+        exams = fetch_all(cursor)
+
+        return render_template("index.html", exams=exams)
+
+    finally:
+        cursor.close()
+        conn.close()
 
 
 @app.route("/start", methods=["POST"])
-@role_required("student", "teacher", "admin")
+@role_required("student")
 def start_exam():
-    student_id = request.form.get("student_id", "").strip()
-    exam_name = request.form.get("exam_name", "").strip()[:150] or "Đề kiểm tra EduTest"
+    student_id = session.get("user_id")
+    exam_id = request.form.get("exam_id", "").strip()
 
-    if not student_id.isdigit():
-        flash("Mã sinh viên phải là số.")
+    if not student_id:
+        flash("Vui lòng đăng nhập lại.")
+        return redirect(url_for("auth.login"))
+
+    if not exam_id.isdigit():
+        flash("Vui lòng chọn đề thi.")
         return redirect(url_for("home"))
 
-    try:
-        duration = int(request.form.get("duration", "30"))
-        if duration < 1 or duration > 180:
-            raise ValueError
-    except ValueError:
-        flash("Thời gian làm bài phải từ 1 đến 180 phút.")
-        return redirect(url_for("home"))
+    exam_id = int(exam_id)
 
     conn = get_db_connection()
     cursor = conn.cursor()
-    try:
-        cursor.execute("SELECT TOP 10 id FROM questions ORDER BY NEWID()")
-        question_ids = [row[0] for row in cursor.fetchall()]
 
-        if len(question_ids) < 10:
-            flash("Cần ít nhất 10 câu hỏi trong ngân hàng câu hỏi.")
+    try:
+        exam = get_exam(cursor, exam_id)
+
+        if not exam:
+            flash("Không tìm thấy đề thi.")
             return redirect(url_for("home"))
 
-        cursor.execute(
-            """
-            INSERT INTO exams (title, duration_minutes, total_questions, created_by)
-            OUTPUT INSERTED.id
-            VALUES (?, ?, ?, ?)
-            """,
-            (exam_name, duration, len(question_ids), session["user_id"]),
-        )
-        exam_id = cursor.fetchone()[0]
+        questions = get_exam_questions(cursor, exam_id)
 
-        for order, question_id in enumerate(question_ids, start=1):
+        if not questions:
+            flash("Đề thi chưa có câu hỏi.")
+            return redirect(url_for("home"))
+
+        if already_submitted(cursor, exam_id, student_id):
+            flash("Bạn đã nộp đề thi này rồi.")
+            return redirect(url_for("home"))
+
+        submission = get_submission(cursor, exam_id, student_id)
+
+        if not submission:
             cursor.execute(
-                "INSERT INTO exam_questions (exam_id, question_id, question_order) VALUES (?, ?, ?)",
-                (exam_id, question_id, order),
+                """
+                INSERT INTO submissions
+                    (
+                        exam_id,
+                        student_id,
+                        started_at,
+                        score,
+                        tab_switch_count,
+                        is_auto_submitted
+                    )
+                VALUES (?, ?, GETDATE(), 0, 0, 0)
+                """,
+                (exam_id, student_id)
             )
+            conn.commit()
 
-        conn.commit()
-        return redirect(url_for("take_exam", exam_id=exam_id, student_id=student_id))
+        return redirect(url_for("take_exam", exam_id=exam_id))
+
     except Exception:
         conn.rollback()
         raise
+
     finally:
         cursor.close()
         conn.close()
 
 
 @app.route("/exam/<int:exam_id>")
-@role_required("student", "teacher", "admin")
+@role_required("student")
 def take_exam(exam_id):
-    student_id = request.args.get("student_id", "").strip()
-
-    if not student_id.isdigit():
-        flash("Mã sinh viên không hợp lệ.")
-        return redirect(url_for("home"))
+    student_id = session.get("user_id")
 
     conn = get_db_connection()
     cursor = conn.cursor()
+
     try:
         exam = get_exam(cursor, exam_id)
+
         if not exam:
             flash("Không tìm thấy đề thi.")
             return redirect(url_for("home"))
-        if exam["remaining_seconds"] <= 0:
-            flash("Đề thi đã hết thời gian làm bài.")
-            return redirect(url_for("home"))
+
         if already_submitted(cursor, exam_id, student_id):
             flash("Bạn đã nộp bài thi này rồi.")
             return redirect(url_for("home"))
 
-        cursor.execute(
-            """
-            SELECT q.id AS question_id, q.content,
-                   q.option_a, q.option_b, q.option_c, q.option_d, eq.question_order
-            FROM exam_questions eq
-            JOIN questions q ON eq.question_id = q.id
-            WHERE eq.exam_id = ?
-            ORDER BY eq.question_order
-            """,
-            (exam_id,),
-        )
-        questions = fetch_all(cursor)
+        submission = get_submission(cursor, exam_id, student_id)
+
+        if not submission:
+            flash("Bạn chưa bắt đầu bài thi.")
+            return redirect(url_for("home"))
+
+        questions = get_exam_questions(cursor, exam_id)
+
+        if not questions:
+            flash("Đề thi không có câu hỏi.")
+            return redirect(url_for("home"))
+
+        if submission["remaining_seconds"] <= 0:
+            result = finalize_submission(
+                cursor,
+                submission,
+                questions,
+                is_auto=True,
+                tab_switch_count=submission.get("tab_switch_count", 0)
+            )
+            conn.commit()
+
+            return render_template("result.html", **result)
+
+        saved_answers = get_saved_answers(cursor, submission["id"])
 
         return render_template(
             "exam.html",
             exam=exam,
             questions=questions,
             student_id=student_id,
-            remaining_seconds=exam["remaining_seconds"],
+            remaining_seconds=submission["remaining_seconds"],
+            submission_id=submission["id"],
+            saved_answers=saved_answers
         )
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.route("/save-answer/<int:exam_id>", methods=["POST"])
+@role_required("student")
+def save_exam_answer(exam_id):
+    student_id = session.get("user_id")
+    data = request.get_json(silent=True) or {}
+
+    question_id = data.get("question_id")
+    selected = (data.get("selected_option") or "").strip().upper()
+    tab_count = parse_tab_count(data.get("tab_switch_count", 0))
+
+    if not str(question_id).isdigit():
+        return jsonify({"success": False, "message": "Câu hỏi không hợp lệ."}), 400
+
+    question_id = int(question_id)
+
+    if selected not in ("A", "B", "C", "D", ""):
+        return jsonify({"success": False, "message": "Đáp án không hợp lệ."}), 400
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    try:
+        submission = get_submission(cursor, exam_id, student_id)
+
+        if not submission:
+            return jsonify({"success": False, "message": "Không tìm thấy lượt thi."}), 403
+
+        if submission["remaining_seconds"] <= 0:
+            return jsonify({"success": False, "message": "Đã hết thời gian làm bài."}), 403
+
+        cursor.execute(
+            """
+            SELECT q.correct_option
+            FROM exam_questions eq
+            JOIN questions q ON q.id = eq.question_id
+            WHERE eq.exam_id = ?
+              AND q.id = ?
+            """,
+            (exam_id, question_id)
+        )
+
+        question = fetch_one(cursor)
+
+        if not question:
+            return jsonify({"success": False, "message": "Câu hỏi không thuộc đề thi."}), 400
+
+        correct_option = (question["correct_option"] or "").strip().upper()
+        is_correct = 1 if selected and selected == correct_option else 0
+        selected_value = selected if selected else None
+
+        save_answer(
+            cursor,
+            submission["id"],
+            question_id,
+            selected_value,
+            is_correct
+        )
+
+        cursor.execute(
+            """
+            UPDATE submissions
+            SET tab_switch_count =
+                CASE
+                    WHEN tab_switch_count < ? THEN ?
+                    ELSE tab_switch_count
+                END
+            WHERE id = ?
+              AND submitted_at IS NULL
+            """,
+            (tab_count, tab_count, submission["id"])
+        )
+
+        conn.commit()
+
+        return jsonify({"success": True, "message": "Đã lưu đáp án."})
+
+    except Exception:
+        conn.rollback()
+        raise
+
     finally:
         cursor.close()
         conn.close()
 
 
 @app.route("/submit/<int:exam_id>", methods=["POST"])
-@role_required("student", "teacher", "admin")
+@role_required("student")
 def submit_exam(exam_id):
-    student_id = request.form.get("student_id", "").strip()
-
-    if not student_id.isdigit():
-        flash("Mã sinh viên không hợp lệ.")
-        return redirect(url_for("home"))
+    student_id = session.get("user_id")
 
     conn = get_db_connection()
     cursor = conn.cursor()
+
     try:
         exam = get_exam(cursor, exam_id)
+
         if not exam:
             flash("Không tìm thấy đề thi.")
             return redirect(url_for("home"))
-        if exam["remaining_seconds"] < -SUBMIT_GRACE_SECONDS:
-            flash("Đã hết thời gian. Hệ thống không nhận bài nộp muộn.")
-            return redirect(url_for("home"))
+
         if already_submitted(cursor, exam_id, student_id):
-            flash("Bạn đã nộp bài thi này rồi.")
+            flash("Bài thi đã được nộp trước đó.")
             return redirect(url_for("home"))
 
-        cursor.execute(
-            """
-            SELECT q.id AS question_id, q.correct_option
-            FROM exam_questions eq
-            JOIN questions q ON eq.question_id = q.id
-            WHERE eq.exam_id = ?
-            """,
-            (exam_id,),
-        )
-        questions = fetch_all(cursor)
+        submission = get_submission(cursor, exam_id, student_id)
+
+        if not submission:
+            flash("Không tìm thấy lượt làm bài.")
+            return redirect(url_for("home"))
+
+        questions = get_exam_questions(cursor, exam_id)
+
         if not questions:
             flash("Đề thi không có câu hỏi.")
             return redirect(url_for("home"))
 
-        answers = []
-        for question in questions:
-            selected = request.form.get(f"question_{question['question_id']}", "").upper()
-            if selected not in ("A", "B", "C", "D"):
-                selected = None
-            answers.append(
-                (question["question_id"], selected, 1 if selected == question["correct_option"] else 0)
-            )
-
-        total_questions = len(answers)
-        correct_count = sum(a[2] for a in answers)
-        score = round(correct_count * 10 / total_questions, 2)
-
-        tab_switches = request.form.get("tab_switch_count", "0")
-        tab_switches = min(int(tab_switches), 1000) if tab_switches.isdecimal() else 0
-
-        cursor.execute(
-            """
-            INSERT INTO submissions
-                (exam_id, student_id, started_at, submitted_at, score,
-                 tab_switch_count, is_auto_submitted)
-            OUTPUT INSERTED.id
-            VALUES (?, ?, ?, GETDATE(), ?, ?, ?)
-            """,
-            (
-                exam_id,
-                resolve_student_id(cursor, student_id),
-                exam["created_at"],
-                score,
-                tab_switches,
-                1 if request.form.get("is_auto_submitted") == "1" else 0,
-            ),
+        tab_switches = parse_tab_count(
+            request.form.get("tab_switch_count", 0)
         )
-        submission_id = cursor.fetchone()[0]
 
-        for question_id, selected, is_correct in answers:
-            cursor.execute(
-                """
-                INSERT INTO submission_answers
-                    (submission_id, question_id, selected_option, is_correct)
-                VALUES (?, ?, ?, ?)
-                """,
-                (submission_id, question_id, selected, is_correct),
-            )
+        expired = submission["remaining_seconds"] <= 0
+        auto_flag = request.form.get("is_auto_submitted") == "1"
+
+        result = finalize_submission(
+            cursor,
+            submission,
+            questions,
+            form_data=request.form,
+            is_auto=(auto_flag or expired),
+            tab_switch_count=tab_switches
+        )
 
         conn.commit()
-        return render_template(
-            "result.html",
-            score=score,
-            correct_count=correct_count,
-            total_questions=total_questions,
-            submission_id=submission_id,
-        )
+
+        return render_template("result.html", **result)
+
+    except RuntimeError:
+        conn.rollback()
+        flash("Bài thi đã được nộp trước đó.")
+        return redirect(url_for("home"))
+
     except Exception:
         conn.rollback()
         raise
+
     finally:
         cursor.close()
         conn.close()
 
 
-# CHẠY ỨNG DỤNG
 if __name__ == "__main__":
     app.run(debug=True, port=5001)

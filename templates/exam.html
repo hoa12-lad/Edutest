@@ -4,32 +4,31 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Làm bài kiểm tra</title>
+    <title>Làm bài kiểm tra - EduTest</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-    <div class="container exam-container" style="user-select: none;">
-        <div id="warning" class="message" style="display: none;"></div>
-        <h1>{{ exam.title }}</h1>
-        <p>Mã sinh viên: {{ student_id }}</p>
+    <div class="container exam-container">
+        <div id="warning" class="message" style="display:none;"></div>
 
-        <h2 id="timer" style="color: red;">
-            Đang tải thời gian...
-        </h2>
+        <h1>{{ exam.title }}</h1>
+
+        <p>Mã học sinh: {{ student_id }}</p>
+
+        <h2 id="timer">Đang tải thời gian...</h2>
+
+        <p id="saveStatus">Đáp án sẽ được tự động lưu.</p>
 
         <form id="examForm"
               action="{{ url_for('submit_exam', exam_id=exam.exam_id) }}"
               method="POST">
 
-            <input type="hidden" name="student_id" value="{{ student_id }}">
             <input type="hidden" name="is_auto_submitted" id="autoFlag" value="0">
             <input type="hidden" name="tab_switch_count" id="tabCount" value="0">
 
             {% for question in questions %}
                 <div class="question">
-                    <h3>
-                        Câu {{ loop.index }}: {{ question.content }}
-                    </h3>
+                    <h3>Câu {{ loop.index }}: {{ question.content }}</h3>
 
                     {% for letter, option in [
                         ('A', question.option_a),
@@ -38,9 +37,12 @@
                         ('D', question.option_d)
                     ] %}
                         <label class="option">
-                            <input type="radio"
-                                   name="question_{{ question.question_id }}"
-                                   value="{{ letter }}">
+                            <input
+                                type="radio"
+                                name="question_{{ question.question_id }}"
+                                value="{{ letter }}"
+                                {% if saved_answers.get(question.question_id) == letter %}checked{% endif %}
+                            >
                             {{ letter }}. {{ option }}
                         </label>
                     {% endfor %}
@@ -52,70 +54,133 @@
     </div>
 
     <script>
-        let remaining = Number({{ remaining_seconds }});
+        let remaining = Math.max(0, Number({{ remaining_seconds }}));
+
+        const examId = {{ exam.exam_id }};
         const timer = document.getElementById("timer");
         const form = document.getElementById("examForm");
         const submitBtn = document.getElementById("submitBtn");
+        const autoFlag = document.getElementById("autoFlag");
+        const tabCount = document.getElementById("tabCount");
+        const warning = document.getElementById("warning");
+        const saveStatus = document.getElementById("saveStatus");
 
         let submitted = false;
-
-        function submitAutomatically(reason) {
-            if (submitted) return;
-
-            submitted = true;
-            document.getElementById("autoFlag").value = "1";
-            timer.textContent = reason || "Đã hết giờ! Đang nộp bài...";
-            submitBtn.disabled = true;
-            form.submit();
-        }
+        let violations = 0;
 
         function updateTimer() {
-            if (remaining <= 0) {
-                submitAutomatically();
-                return;
-            }
-
             const minutes = Math.floor(remaining / 60);
             const seconds = remaining % 60;
 
             timer.textContent =
                 "Thời gian còn lại: " +
                 minutes + ":" + String(seconds).padStart(2, "0");
-
-            remaining--;
         }
 
-        // Chống gian lận: rời tab 3 lần thì tự nộp bài
-        const warning = document.getElementById("warning");
-        let violations = 0;
-        document.addEventListener("visibilitychange", function() {
-            if (!document.hidden || submitted) return;
-            violations++;
-            document.getElementById("tabCount").value = violations;
-            warning.style.display = "block";
-            warning.textContent = "Bạn vừa rời màn hình làm bài. Số lần vi phạm: " + violations + "/3";
-            if (violations >= 3) submitAutomatically("Vi phạm 3 lần! Đang nộp bài...");
+        function submitAutomatically(reason) {
+            if (submitted) return;
+
+            submitted = true;
+            autoFlag.value = "1";
+            submitBtn.disabled = true;
+            timer.textContent = reason || "Đã hết giờ! Đang nộp bài...";
+
+            form.submit();
+        }
+
+        async function saveAnswer(input) {
+            if (submitted) return;
+
+            const questionId = input.name.replace("question_", "");
+            const selected = input.value;
+
+            saveStatus.textContent = "Đang lưu đáp án...";
+
+            try {
+                const response = await fetch(
+                    "{{ url_for('save_exam_answer', exam_id=exam.exam_id) }}",
+                    {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json"
+                        },
+                        body: JSON.stringify({
+                            question_id: questionId,
+                            selected_option: selected,
+                            tab_switch_count: violations
+                        })
+                    }
+                );
+
+                const data = await response.json();
+
+                if (!response.ok || !data.success) {
+                    saveStatus.textContent =
+                        data.message || "Không lưu được đáp án.";
+                    return;
+                }
+
+                saveStatus.textContent = "Đã lưu đáp án.";
+            } catch (error) {
+                saveStatus.textContent =
+                    "Không thể kết nối để lưu đáp án.";
+            }
+        }
+
+        form.querySelectorAll('input[type="radio"]').forEach(input => {
+            input.addEventListener("change", function() {
+                saveAnswer(this);
+            });
         });
 
-        form.addEventListener("submit", function() {
-            if (submitted) return;
+        document.addEventListener("visibilitychange", function() {
+            if (!document.hidden || submitted) return;
+
+            violations++;
+            tabCount.value = violations;
+
+            warning.style.display = "block";
+            warning.textContent =
+                "Bạn vừa rời màn hình làm bài. Số lần vi phạm: " +
+                violations + "/3";
+
+            if (violations >= 3) {
+                submitAutomatically(
+                    "Bạn đã chuyển tab 3 lần. Hệ thống đang tự nộp bài..."
+                );
+            }
+        });
+
+        form.addEventListener("submit", function(event) {
+            if (submitted) {
+                event.preventDefault();
+                return;
+            }
+
             submitted = true;
             submitBtn.disabled = true;
+            submitBtn.textContent = "Đang nộp bài...";
         });
 
         updateTimer();
+
         const countdown = setInterval(function() {
             if (submitted) {
                 clearInterval(countdown);
                 return;
             }
 
-            updateTimer();
+            remaining--;
 
             if (remaining <= 0) {
+                remaining = 0;
+                updateTimer();
                 clearInterval(countdown);
-                submitAutomatically();
+                submitAutomatically("Đã hết giờ! Đang tự động nộp bài...");
+                return;
             }
+
+            updateTimer();
         }, 1000);
     </script>
 </body>
