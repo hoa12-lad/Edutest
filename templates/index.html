@@ -12,6 +12,10 @@
         <h1>EDUTEST</h1>
         <p>Hệ thống kiểm tra trực tuyến</p>
 
+        {% if current_user %}
+            <p>Xin chào, <strong>{{ current_user.full_name or current_user.username }}</strong></p>
+        {% endif %}
+
         {% with messages = get_flashed_messages() %}
             {% if messages %}
                 {% for message in messages %}
@@ -20,20 +24,35 @@
             {% endif %}
         {% endwith %}
 
-        <form action="{{ url_for('start_exam') }}" method="POST">
-            <label>Mã sinh viên</label>
-            <input type="number" name="student_id" required>
+        {% if current_user and current_user.role == 'student' %}
+            <h2>Danh sách đề thi</h2>
 
-            <label>Tên đề thi</label>
-            <input type="text" name="exam_name"
-                   value="Đề kiểm tra Tin học">
+            {% if exams %}
+                <form action="{{ url_for('start_exam') }}" method="POST">
+                    <label for="exam_id">Chọn đề thi</label>
+                    <select name="exam_id" id="exam_id" required>
+                        <option value="">-- Chọn đề thi --</option>
+                        {% for exam in exams %}
+                            <option value="{{ exam.exam_id }}">
+                                {{ exam.title }}
+                                ({{ exam.duration_minutes }} phút)
+                            </option>
+                        {% endfor %}
+                    </select>
 
-            <label>Thời gian làm bài (phút)</label>
-            <input type="number" name="duration"
-                   value="30" min="1" max="180" required>
+                    <button type="submit">Bắt đầu làm bài</button>
+                </form>
+            {% else %}
+                <div class="message">Hiện chưa có đề thi nào.</div>
+            {% endif %}
+        {% else %}
+            <p>Tài khoản của bạn không thuộc vai trò học sinh.</p>
+            <a href="{{ url_for('dashboard') }}">Về trang quản lý</a>
+        {% endif %}
 
-            <button type="submit">Bắt đầu làm bài</button>
-        </form>
+        <p>
+            <a href="{{ url_for('auth.logout') }}">Đăng xuất</a>
+        </p>
     </div>
 </body>
 </html>

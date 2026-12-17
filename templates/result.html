@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Kết quả kiểm tra</title>
+    <title>Kết quả bài thi - EduTest</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
@@ -13,9 +13,12 @@
 
         <h2>Điểm số: {{ score }}/10</h2>
 
-        <p>Số câu đúng: {{ correct_count }}/{{ total_questions }}</p>
-
-        <p>Mã bài nộp: {{ submission_id }}</p>
+        <div class="result-details">
+            <p>Số câu đúng: {{ correct_count }}/{{ total_questions }}</p>
+            <p>Số câu sai: {{ wrong_count }}</p>
+            <p>Số câu chưa trả lời: {{ blank_count }}</p>
+            <p>Mã bài nộp: {{ submission_id }}</p>
+        </div>
 
         <a href="{{ url_for('home') }}">
             <button type="button">Về trang chủ</button>
