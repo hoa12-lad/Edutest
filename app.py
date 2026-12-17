@@ -2,7 +2,7 @@ from datetime import datetime
 import os
 from dotenv import load_dotenv
 from flask import Flask, flash, redirect, render_template, request, session, url_for
-import mysql.connector
+import pyodbc
 from config import Config
 from routes.auth import auth_bp, role_required
 from routes.classes import classes_bp
@@ -13,11 +13,9 @@ load_dotenv()
 app = Flask(__name__)
 app.config.from_object(Config)
 app.secret_key = os.getenv("SECRET_KEY", "edutest-secret-key")
-app.register_blueprint(auth_bp)
-feat/ha-question-bank
-app.register_blueprint(questions_bp, url_prefix="/questions")
 
-app.register_blueprint(questions_bp)
+app.register_blueprint(auth_bp)
+app.register_blueprint(questions_bp, url_prefix="/questions")
 app.register_blueprint(classes_bp)
 
 
@@ -47,93 +45,50 @@ def forbidden(_error):
         ),
         403,
     )
->>main
 
 
 def get_db_connection():
-    return mysql.connector.connect(
-        host=os.getenv("DB_HOST", "127.0.0.1"),
-        port=int(os.getenv("DB_PORT", "3306")),
-        user=os.getenv("DB_USER", "root"),
-        password=os.getenv("DB_PASSWORD", "123456"),
-        database=os.getenv("DB_NAME", "edutest"),
-        charset="utf8mb4",
+    driver = os.getenv("DB_DRIVER", "ODBC Driver 17 for SQL Server")
+    server = os.getenv("DB_SERVER", "localhost")
+    database = os.getenv("DB_NAME", "edutest")
+    conn_str = (
+        f"DRIVER={{{driver}}};"
+        f"SERVER={server};"
+        f"DATABASE={database};"
+        "Trusted_Connection=yes;"
     )
+    return pyodbc.connect(conn_str)
 
 
-def get_table_columns(cursor, table_name):
-    cursor.execute(f"SHOW COLUMNS FROM `{table_name}`")
-    return {
-        (row["Field"] if isinstance(row, dict) else row[0])
-        for row in cursor.fetchall()
-    }
+def fetch_all_dict(cursor):
+    columns = [col[0] for col in cursor.description]
+    return [dict(zip(columns, row)) for row in cursor.fetchall()]
 
 
-def resolve_user_id(cursor, code_or_role="student"):
-    clean = str(code_or_role).strip()
-    if clean and clean not in ("student", "teacher", "admin"):
-        cursor.execute(
-            "SELECT id FROM users WHERE username = %s OR email = %s LIMIT 1",
-            (clean[:50], f"{clean[:50]}@edutest.local"[:100]),
-        )
-        row = cursor.fetchone()
-        if row:
-            return row["id"] if isinstance(row, dict) else row[0]
-
-        cursor.execute(
-            """
-            INSERT INTO users (username, password_hash, full_name, email, role)
-            VALUES (%s, %s, %s, %s, 'student')
-            """,
-            (
-                clean[:50],
-                "default_hash",
-                f"Sinh vien {clean}"[:100],
-                f"{clean[:50]}@edutest.local"[:100],
-            ),
-        )
-        return cursor.lastrowid
-
-    cursor.execute("SELECT id FROM users ORDER BY id ASC LIMIT 1")
+def fetch_one_dict(cursor):
     row = cursor.fetchone()
-    if row:
-        return row["id"] if isinstance(row, dict) else row[0]
-
-    role_val = clean if clean in ("student", "teacher", "admin") else "teacher"
-    cursor.execute(
-        """
-        INSERT INTO users (username, password_hash, full_name, email, role)
-        VALUES (%s, %s, %s, %s, %s)
-        """,
-        ("default_user", "default_hash", "Tai khoan mac dinh", "default@edutest.local", role_val),
-    )
-    return cursor.lastrowid
+    if row is None:
+        return None
+    columns = [col[0] for col in cursor.description]
+    return dict(zip(columns, row))
 
 
 def get_exam_time(cursor, exam_id):
-    exam_cols = get_table_columns(cursor, "exams")
-    pk_col = "exam_id" if "exam_id" in exam_cols else "id"
-    dur_col = "duration" if "duration" in exam_cols else "duration_minutes"
-    start_expr = "`created_at`" if "created_at" in exam_cols else "NOW()"
-
     cursor.execute(
-        f"""
+        """
         SELECT
-            `{dur_col}` AS duration,
-            GREATEST(
-                0,
-                TIMESTAMPDIFF(
-                    SECOND,
-                    NOW(),
-                    DATE_ADD({start_expr}, INTERVAL `{dur_col}` MINUTE)
-                )
-            ) AS remaining_seconds
-        FROM `exams`
-        WHERE `{pk_col}` = %s
+            duration,
+            CASE
+                WHEN DATEDIFF(SECOND, GETDATE(), DATEADD(MINUTE, duration, created_at)) < 0
+                THEN 0
+                ELSE DATEDIFF(SECOND, GETDATE(), DATEADD(MINUTE, duration, created_at))
+            END AS remaining_seconds
+        FROM exams
+        WHERE exam_id = ?
         """,
         (exam_id,),
     )
-    return cursor.fetchone()
+    return fetch_one_dict(cursor)
 
 
 @app.route("/")
@@ -161,56 +116,35 @@ def start_exam():
         return redirect(url_for("home"))
 
     conn = get_db_connection()
-    cursor = conn.cursor(dictionary=True)
+    cursor = conn.cursor()
 
     try:
-        q_cols = get_table_columns(cursor, "questions")
-        q_pk = "question_id" if "question_id" in q_cols else "id"
-
         cursor.execute(
-            f"SELECT *, `{q_pk}` AS question_id FROM `questions` ORDER BY RAND() LIMIT 10"
+            "SELECT TOP 20 question_id FROM questions ORDER BY NEWID()"
         )
-        questions = cursor.fetchall()
+        question_rows = cursor.fetchall()
 
-        if len(questions) < 10:
-            flash("Cần ít nhất 10 câu hỏi trong ngân hàng câu hỏi.")
+        if len(question_rows) < 20:
+            flash("Cần ít nhất 20 câu hỏi trong ngân hàng câu hỏi.")
             return redirect(url_for("home"))
 
-        exam_cols = get_table_columns(cursor, "exams")
-        creator_id = resolve_user_id(cursor, "teacher")
-        now_dt = datetime.now()
-
-        exam_data = {}
-        if "title" in exam_cols:
-            exam_data["title"] = exam_name
-        if "exam_name" in exam_cols:
-            exam_data["exam_name"] = exam_name
-        if "duration" in exam_cols:
-            exam_data["duration"] = duration
-        if "duration_minutes" in exam_cols:
-            exam_data["duration_minutes"] = duration
-        if "total_questions" in exam_cols:
-            exam_data["total_questions"] = len(questions)
-        if "created_by" in exam_cols:
-            exam_data["created_by"] = creator_id
-        if "created_at" in exam_cols:
-            exam_data["created_at"] = now_dt
-
-        cols_sql = ", ".join(f"`{k}`" for k in exam_data)
-        vals_sql = ", ".join(["%s"] * len(exam_data))
         cursor.execute(
-            f"INSERT INTO `exams` ({cols_sql}) VALUES ({vals_sql})",
-            tuple(exam_data.values()),
+            """
+            INSERT INTO exams (exam_name, duration)
+            OUTPUT INSERTED.exam_id
+            VALUES (?, ?)
+            """,
+            (exam_name, duration),
         )
-        exam_id = cursor.lastrowid
+        exam_id = cursor.fetchone()[0]
 
-        for index, question in enumerate(questions, start=1):
+        for index, row in enumerate(question_rows, start=1):
             cursor.execute(
                 """
-                INSERT INTO `exam_questions` (exam_id, question_id, question_order)
-                VALUES (%s, %s, %s)
+                INSERT INTO exam_questions (exam_id, question_id, question_order)
+                VALUES (?, ?, ?)
                 """,
-                (exam_id, question["question_id"], index),
+                (exam_id, row[0], index),
             )
 
         conn.commit()
@@ -234,17 +168,14 @@ def take_exam(exam_id):
         return redirect(url_for("home"))
 
     conn = get_db_connection()
-    cursor = conn.cursor(dictionary=True)
+    cursor = conn.cursor()
 
     try:
-        exam_cols = get_table_columns(cursor, "exams")
-        exam_pk = "exam_id" if "exam_id" in exam_cols else "id"
-
         cursor.execute(
-            f"SELECT *, `{exam_pk}` AS exam_id FROM `exams` WHERE `{exam_pk}` = %s",
+            "SELECT * FROM exams WHERE exam_id = ?",
             (exam_id,),
         )
-        exam = cursor.fetchone()
+        exam = fetch_one_dict(cursor)
 
         if not exam:
             flash("Không tìm thấy đề thi.")
@@ -255,28 +186,25 @@ def take_exam(exam_id):
             flash("Đề thi đã hết thời gian làm bài.")
             return redirect(url_for("home"))
 
-        q_cols = get_table_columns(cursor, "questions")
-        q_pk = "question_id" if "question_id" in q_cols else "id"
-
         cursor.execute(
-            f"""
+            """
             SELECT
-                q.`{q_pk}` AS question_id,
+                q.question_id,
                 q.content,
                 q.option_a,
                 q.option_b,
                 q.option_c,
                 q.option_d,
                 eq.question_order
-            FROM `exam_questions` eq
-            JOIN `questions` q
-                ON eq.question_id = q.`{q_pk}`
-            WHERE eq.exam_id = %s
+            FROM exam_questions eq
+            JOIN questions q
+                ON eq.question_id = q.question_id
+            WHERE eq.exam_id = ?
             ORDER BY eq.question_order
             """,
             (exam_id,),
         )
-        questions = cursor.fetchall()
+        questions = fetch_all_dict(cursor)
 
         return render_template(
             "exam.html",
@@ -301,7 +229,7 @@ def submit_exam(exam_id):
         return redirect(url_for("home"))
 
     conn = get_db_connection()
-    cursor = conn.cursor(dictionary=True)
+    cursor = conn.cursor()
 
     try:
         time_info = get_exam_time(cursor, exam_id)
@@ -313,21 +241,17 @@ def submit_exam(exam_id):
             flash("Đã hết thời gian. Hệ thống không nhận bài nộp muộn.")
             return redirect(url_for("home"))
 
-        q_cols = get_table_columns(cursor, "questions")
-        q_pk = "question_id" if "question_id" in q_cols else "id"
-        ans_col = "correct_answer" if "correct_answer" in q_cols else "correct_option"
-
         cursor.execute(
-            f"""
-            SELECT q.`{q_pk}` AS question_id, q.`{ans_col}` AS correct_answer
-            FROM `exam_questions` eq
-            JOIN `questions` q
-                ON eq.question_id = q.`{q_pk}`
-            WHERE eq.exam_id = %s
+            """
+            SELECT q.question_id, q.correct_answer
+            FROM exam_questions eq
+            JOIN questions q
+                ON eq.question_id = q.question_id
+            WHERE eq.exam_id = ?
             """,
             (exam_id,),
         )
-        questions = cursor.fetchall()
+        questions = fetch_all_dict(cursor)
 
         if not questions:
             flash("Đề thi không có câu hỏi.")
@@ -338,20 +262,39 @@ def submit_exam(exam_id):
             selected = request.form.get(
                 f"question_{question['question_id']}", ""
             ).upper()
-            if selected == str(question["correct_answer"]).upper():
+            if selected == (question["correct_answer"] or "").upper():
                 correct_count += 1
 
         total_questions = len(questions)
         score = round(correct_count * 10 / total_questions, 2)
+        submitted_at = datetime.now()
 
-        sub_cols = get_table_columns(cursor, "submissions")
-        db_student_id = resolve_user_id(cursor, student_id)
-        now_dt = datetime.now()
+        cursor.execute(
+            """
+            INSERT INTO submissions (exam_id, student_id, score, submitted_at)
+            OUTPUT INSERTED.submission_id
+            VALUES (?, ?, ?, ?)
+            """,
+            (exam_id, int(student_id), score, submitted_at),
+        )
+        submission_id = cursor.fetchone()[0]
+        conn.commit()
 
-        sub_data = {
-            "exam_id": exam_id,
-            "student_id": db_student_id,
-            "score": score,
-        }
-        if "started_at" in sub_cols:
-            sub_data["started_at"] = now
+        return render_template(
+            "result.html",
+            score=score,
+            correct_count=correct_count,
+            total_questions=total_questions,
+            submission_id=submission_id,
+        )
+
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
+
+if __name__ == "__main__":
+    app.run(debug=True, port=5001)
