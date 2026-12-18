@@ -1,4 +1,3 @@
-
 import os
 from dotenv import load_dotenv
 from flask import (
@@ -590,11 +589,3 @@ def submit_exam(exam_id):
     except Exception:
         conn.rollback()
         raise
-
-    finally:
-        cursor.close()
-        conn.close()
-
-
-if __name__ == "__main__":
-    app.run(debug=True, port=5001)
