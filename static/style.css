@@ -25,6 +25,10 @@ h1, .result {
     color: #2457a6;
 }
 
+h2 {
+    color: #2457a6;
+}
+
 label {
     display: block;
     margin-top: 15px;
@@ -32,7 +36,8 @@ label {
 }
 
 input[type="number"],
-input[type="text"] {
+input[type="text"],
+select {
     width: 100%;
     padding: 12px;
     margin-top: 7px;
@@ -56,6 +61,11 @@ button:hover {
     background: #173e7d;
 }
 
+button:disabled {
+    background: #888;
+    cursor: not-allowed;
+}
+
 .message {
     padding: 12px;
     margin: 15px 0;
@@ -74,6 +84,7 @@ button:hover {
     display: block;
     margin: 12px 0;
     font-weight: normal;
+    cursor: pointer;
 }
 
 .option input {
@@ -85,6 +96,18 @@ button:hover {
     text-align: right;
 }
 
+#saveStatus {
+    color: #16834b;
+    font-size: 14px;
+}
+
 .result h2 {
     color: #16834b;
+}
+
+.result-details {
+    text-align: left;
+    max-width: 400px;
+    margin: 20px auto;
+    line-height: 1.8;
 }
