@@ -1,28 +1,48 @@
-
-<!DOCTYPE html>
+<!doctype html>
 <html lang="vi">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Kết quả bài thi - EduTest</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kết quả bài thi - EduTest</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-    <div class="container result">
-        <h1>KẾT QUẢ BÀI THI</h1>
+  <main class="result-wrap">
+    <section class="result-card">
+      <div class="result-eyebrow">Kết quả bài thi</div>
 
-        <h2>Điểm số: {{ score }}/10</h2>
-
-        <div class="result-details">
-            <p>Số câu đúng: {{ correct_count }}/{{ total_questions }}</p>
-            <p>Số câu sai: {{ wrong_count }}</p>
-            <p>Số câu chưa trả lời: {{ blank_count }}</p>
-            <p>Mã bài nộp: {{ submission_id }}</p>
+      <div class="score-ring">
+        <div>
+          <div class="score-value">{{ score }}</div>
+          <div class="score-max">/ 10 điểm</div>
         </div>
+      </div>
 
-        <a href="{{ url_for('home') }}">
-            <button type="button">Về trang chủ</button>
-        </a>
-    </div>
+      <div class="result-meta">Mã bài nộp: <strong>#{{ submission_id }}</strong></div>
+
+      <div class="stats-grid">
+        <div class="stat-box stat-ok">
+          <div class="stat-num">{{ correct_count }}</div>
+          <div class="stat-label">Đúng</div>
+        </div>
+        <div class="stat-box stat-bad">
+          <div class="stat-num">{{ wrong_count }}</div>
+          <div class="stat-label">Sai</div>
+        </div>
+        <div class="stat-box stat-warn">
+          <div class="stat-num">{{ blank_count }}</div>
+          <div class="stat-label">Chưa làm</div>
+        </div>
+        <div class="stat-box stat-total">
+          <div class="stat-num">{{ total_questions }}</div>
+          <div class="stat-label">Tổng câu</div>
+        </div>
+      </div>
+
+      <div class="result-actions">
+        <a class="btn-primary" href="{{ url_for('home') }}">Về trang chủ</a>
+      </div>
+    </section>
+  </main>
 </body>
 </html>
