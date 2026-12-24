@@ -1,5 +1,8 @@
 """Kết nối SQL Server dùng chung cho toàn bộ ứng dụng."""
 import os
+from dotenv import load_dotenv
+
+load_dotenv()
 
 
 def get_db_connection():
