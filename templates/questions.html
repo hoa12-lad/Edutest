@@ -35,6 +35,7 @@
       <input type="file" name="file" accept=".xlsx,.csv" required>
       <button type="submit">Import câu hỏi</button>
     </form>
+    <p><a href="{{ url_for('questions.download_template') }}">Tải file mẫu (.csv)</a></p>
   </div>
 
   <div class="box">
@@ -59,7 +60,7 @@
       <div class="row">
         <div class="col">
           <label>Chủ đề</label><br>
-          <input type="text" name="topic" value="Tin học 10">
+          <input type="text" name="topic" value="Tin học lớp 10">
         </div>
         <div class="col">
           <label>Mức độ</label><br>
@@ -94,7 +95,7 @@
   </div>
 
   <div class="box">
-    <h2>Danh sách câu hỏi ({{ questions|length }})</h2>
+    <h2>Danh sách câu hỏi ({{ total }})</h2>
     <table>
       <thead>
         <tr>
@@ -138,7 +139,7 @@
                 <button type="submit">Lưu</button>
               </form>
             </details>
-            <form method="POST" action="{{ url_for('questions.delete_question', question_id=q.question_id) }}" class="inline-form">
+            <form method="POST" action="{{ url_for('questions.delete_question', question_id=q.question_id) }}" class="inline-form" onsubmit="return confirm('Xóa câu hỏi này?')">
               <button type="submit">Xóa</button>
             </form>
           </td>
@@ -148,6 +149,18 @@
         {% endfor %}
       </tbody>
     </table>
+
+    {% if total_pages > 1 %}
+    <p>
+      {% if page > 1 %}
+      <a href="{{ url_for('questions.question_list', page=page-1, topic=selected_topic, difficulty=selected_difficulty, q=keyword) }}">← Trước</a>
+      {% endif %}
+      Trang {{ page }} / {{ total_pages }}
+      {% if page < total_pages %}
+      <a href="{{ url_for('questions.question_list', page=page+1, topic=selected_topic, difficulty=selected_difficulty, q=keyword) }}">Sau →</a>
+      {% endif %}
+    </p>
+    {% endif %}
   </div>
 </body>
 </html>
