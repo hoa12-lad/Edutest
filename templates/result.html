@@ -1,48 +1,25 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="vi">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Kết quả bài thi - EduTest</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-  <main class="result-wrap">
-    <section class="result-card">
-      <div class="result-eyebrow">Kết quả bài thi</div>
-
-      <div class="score-ring">
-        <div>
-          <div class="score-value">{{ score }}</div>
-          <div class="score-max">/ 10 điểm</div>
-        </div>
-      </div>
-
-      <div class="result-meta">Mã bài nộp: <strong>#{{ submission_id }}</strong></div>
-
-      <div class="stats-grid">
-        <div class="stat-box stat-ok">
-          <div class="stat-num">{{ correct_count }}</div>
-          <div class="stat-label">Đúng</div>
-        </div>
-        <div class="stat-box stat-bad">
-          <div class="stat-num">{{ wrong_count }}</div>
-          <div class="stat-label">Sai</div>
-        </div>
-        <div class="stat-box stat-warn">
-          <div class="stat-num">{{ blank_count }}</div>
-          <div class="stat-label">Chưa làm</div>
-        </div>
-        <div class="stat-box stat-total">
-          <div class="stat-num">{{ total_questions }}</div>
-          <div class="stat-label">Tổng câu</div>
-        </div>
-      </div>
-
-      <div class="result-actions">
-        <a class="btn-primary" href="{{ url_for('home') }}">Về trang chủ</a>
-      </div>
-    </section>
-  </main>
+<div class="topbar"><span class="brand">EduTest</span></div>
+<div class="page narrow">
+  <div class="card center">
+    <h1>Kết quả bài thi</h1>
+    <div class="score">{{ score }}/10</div>
+    <div class="stats">
+      <div class="stat">Số câu đúng<b>{{ correct_count }}/{{ total_questions }}</b></div>
+      <div class="stat">Số câu sai<b>{{ wrong_count }}</b></div>
+      <div class="stat">Chưa trả lời<b>{{ blank_count }}</b></div>
+    </div>
+    <p>Mã bài nộp: {{ submission_id }}</p>
+    <a class="btn" href="{{ url_for('home') }}">Về trang chủ</a>
+  </div>
+</div>
 </body>
 </html>
