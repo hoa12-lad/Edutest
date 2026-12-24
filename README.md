@@ -53,5 +53,24 @@ Cơ sở dữ liệu `edutest` gồm **9 bảng quan hệ** được định ngh
 ### Bước 1: Tải mã nguồn
 Clone repository về máy hoặc tải file ZIP từ GitHub và giải nén:
 ```bash
-git clone [https://github.com/hoa12-lad/Edutest.git](https://github.com/hoa12-lad/Edutest.git)
+git clone https://github.com/hoa12-lad/Edutest.git
 cd Edutest
+```
+
+### Bước 2: Cài đặt thư viện Python
+Mở terminal tại thư mục dự án và chạy:
+```bash
+pip install -r requirements.txt
+```
+
+### Bước 3: Khởi tạo cơ sở dữ liệu (SQL Server)
+1. Mở **SQL Server Management Studio (SSMS)** và kết nối tới SQL Server trên máy.
+2. Mở file `schema.sql` và nhấn **Execute (F5)** để tạo database `edutest` cùng các bảng.
+3. Mở file `seed.sql` và nhấn **Execute (F5)** để nạp dữ liệu mẫu.
+*(Kiểm tra lại thông tin kết nối trong `config.py` / `db.py` cho khớp với tên server của máy nếu cần).*
+
+### Bước 4: Chạy ứng dụng
+```bash
+python app.py
+```
+Sau đó mở trình duyệt và truy cập: `http://127.0.0.1:5001`
