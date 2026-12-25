@@ -434,7 +434,8 @@ def take_exam(exam_id):
             student_id=student_id,
             remaining_seconds=submission["remaining_seconds"],
             submission_id=submission["id"],
-            saved_answers=saved_answers
+            saved_answers=saved_answers,
+            tab_switch_count=submission.get("tab_switch_count", 0)
         )
 
     except Exception:
@@ -521,6 +522,62 @@ def save_exam_answer(exam_id):
         conn.commit()
 
         return jsonify({"success": True, "message": "Đã lưu đáp án."})
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.route("/save-tab-switch/<int:exam_id>", methods=["POST"])
+@role_required("student")
+def save_tab_switch(exam_id):
+    student_id = session.get("user_id")
+    data = request.get_json(silent=True) or {}
+
+    tab_count = parse_tab_count(data.get("tab_switch_count", 0))
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    try:
+        submission = get_submission(cursor, exam_id, student_id)
+
+        if not submission:
+            return jsonify({
+                "success": False,
+                "message": "Không tìm thấy lượt thi."
+            }), 403
+
+        if submission["remaining_seconds"] <= 0:
+            return jsonify({
+                "success": False,
+                "message": "Đã hết thời gian làm bài."
+            }), 403
+
+        cursor.execute(
+            """
+            UPDATE submissions
+            SET tab_switch_count =
+                CASE
+                    WHEN tab_switch_count < ? THEN ?
+                    ELSE tab_switch_count
+                END
+            WHERE id = ?
+              AND submitted_at IS NULL
+            """,
+            (tab_count, tab_count, submission["id"])
+        )
+
+        conn.commit()
+
+        return jsonify({
+            "success": True,
+            "tab_switch_count": tab_count
+        })
 
     except Exception:
         conn.rollback()

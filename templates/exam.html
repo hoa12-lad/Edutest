@@ -24,7 +24,10 @@
               method="POST">
 
             <input type="hidden" name="is_auto_submitted" id="autoFlag" value="0">
-            <input type="hidden" name="tab_switch_count" id="tabCount" value="0">
+            <input type="hidden"
+                   name="tab_switch_count"
+                   id="tabCount"
+                   value="{{ tab_switch_count|default(0) }}">
 
             {% for question in questions %}
                 <div class="question">
@@ -66,7 +69,9 @@
         const saveStatus = document.getElementById("saveStatus");
 
         let submitted = false;
-        let violations = 0;
+
+        // Khôi phục số lần chuyển tab đã lưu từ server
+        let violations = Math.max(0, Number(tabCount.value) || 0);
 
         function updateTimer() {
             const minutes = Math.floor(remaining / 60);
@@ -86,6 +91,26 @@
             timer.textContent = reason || "Đã hết giờ! Đang nộp bài...";
 
             form.submit();
+        }
+
+        async function saveTabSwitchCount() {
+            try {
+                await fetch(
+                    "{{ url_for('save_tab_switch', exam_id=exam.exam_id) }}",
+                    {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json"
+                        },
+                        body: JSON.stringify({
+                            tab_switch_count: violations
+                        }),
+                        keepalive: true
+                    }
+                );
+            } catch (error) {
+                console.error("Không thể lưu số lần chuyển tab:", error);
+            }
         }
 
         async function saveAnswer(input) {
@@ -133,7 +158,7 @@
             });
         });
 
-        document.addEventListener("visibilitychange", function() {
+        document.addEventListener("visibilitychange", async function() {
             if (!document.hidden || submitted) return;
 
             violations++;
@@ -143,6 +168,9 @@
             warning.textContent =
                 "Bạn vừa rời màn hình làm bài. Số lần vi phạm: " +
                 violations + "/3";
+
+            // Lưu số lần chuyển tab ngay khi phát hiện
+            await saveTabSwitchCount();
 
             if (violations >= 3) {
                 submitAutomatically(
