@@ -68,8 +68,11 @@ CREATE TABLE exam_sessions (
     class_id INT NULL REFERENCES classes(id) ON DELETE SET NULL,
     start_time DATETIME NOT NULL,
     end_time DATETIME NOT NULL,
-    status NVARCHAR(10) NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled','ongoing','closed'))
+    status NVARCHAR(10) NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled','ongoing','closed')),
+    CONSTRAINT CK_exam_sessions_time CHECK (end_time > start_time)
 );
+
+CREATE INDEX IX_exam_sessions_class_time ON exam_sessions (class_id, start_time, end_time);
 
 CREATE TABLE submissions (
     id INT IDENTITY(1,1) PRIMARY KEY,
