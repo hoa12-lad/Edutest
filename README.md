@@ -5,8 +5,8 @@
 - Nhóm: 1
 - Đề tài: EduTest – Hệ thống Tạo đề và Quản lý Kiểm tra Trực tuyến môn Tin học
 - Mô tả: EduTest là ứng dụng web hỗ trợ kiểm tra trắc nghiệm trực tuyến môn Tin học, dành cho giáo viên và học sinh. Giáo viên quản lý ngân hàng câu hỏi (thêm, sửa, xóa, lọc, nhập từ file Excel/CSV) và xem thống kê điểm. Học sinh làm bài có đếm giờ, tự động lưu đáp án, cảnh báo khi chuyển tab và tự động nộp bài. Hệ thống chấm điểm tự động trên máy chủ.
-- Công nghệ: Python 3, Flask (Blueprints), HTML5, CSS3, Bootstrap 5, JavaScript, Chart.js, Microsoft SQL Server (pyodbc, python-dotenv). Quản lý bằng Git, GitHub, Jira Scrum (mã dự án `ED`).
-- Link Jira: https://nguyenthuhaqntk.atlassian.net/jira/software/projects/ED/boards/6/backlog
+- Công nghệ: Python 3, Flask (Blueprints), HTML5, CSS3, Bootstrap 5, JavaScript, Chart.js, Microsoft SQL Server (pypyodbc, python-dotenv). Quản lý bằng Git, GitHub, Jira Scrum (mã dự án `ED`).
+- Link Jira: [https://...]
 
 ## Cài đặt và chạy
 
@@ -50,22 +50,22 @@
 | Mã SV | Họ và tên | GitHub | Email commit | Vai trò |
 |---|---|---|---|---|
 | 25S1020038 | Đỗ Thị Ngọc Hoa | hoa12-lad | dothingochoa12042007@gmail.com | Nhóm trưởng |
-| 25S1020027 | Nguyễn Thu Hà | Nguyen-Thu-Ha | nguyenthuhaqntk@gmail.com | Thành viên |
+| 25S1020027 | Nguyễn Thu Hà | [tài khoản] | nguyenthuhaqntk@gmail.com | Thành viên |
 | 25S1020015 | Trần Thị Huyền Chân | tranthihuyenchan099-byte | tranthihuyenchan099@gmail.com | Thành viên |
-| 25S1020082 | Trần Nhật Khánh Phương | trannhatkhanhphuong2804-crypto | trannhatkhanhphuong2804@gmail.com | Thành viên |
-| 25S1020010 | Hoàng Thị Ngọc Ánh | nanh25032007-ops | nanh25032007@gmail.com | Thành viên |
+| 25S1020082 | Trần Nhật Khánh Phương | [tài khoản] | trannhatkhanhphuong2804@gmail.com | Thành viên |
+| 25S1020010 | Hoàng Thị Ngọc Ánh | [tài khoản] | nanh25032007@gmail.com | Thành viên |
 
 ## Phân công và đóng góp
 
 | Mã SV | Họ và tên | Nhiệm vụ chính | PR tiêu biểu | Đóng góp (%) |
 |---|---|---|---|---|
-| 25S1020038 | Đỗ Thị Ngọc Hoa | Tích hợp, review và merge PR; đăng nhập, phân quyền; chuyển sang SQL Server; báo cáo thống kê; giao diện | #1, #11, #12, #17 | 100 |
-| 25S1020027 | Nguyễn Thu Hà | Ngân hàng câu hỏi (CRUD, lọc, nhập file, phân trang); nối luồng thi với SQL Server; dữ liệu đề Tin học 10 | #10, #15, #18 | 90 |
-| 25S1020015 | Trần Thị Huyền Chân | Luồng làm bài thi và chấm điểm | #2 | 90 |
-| 25S1020082 | Trần Nhật Khánh Phương | Giao diện phòng thi; kịch bản kiểm thử; ERD và tài liệu kỹ thuật | #6, #9, #13 | 90 |
-| 25S1020010 | Hoàng Thị Ngọc Ánh | Bảng lớp học, ca thi và API lớp học; kiểm thử, slide và demo | #7, #8 | 90 |
+| 25S1020038 | Đỗ Thị Ngọc Hoa | Tích hợp, review và merge PR; đăng nhập, phân quyền; chuyển sang SQL Server; báo cáo thống kê; giao diện | #1, #11, #12, #17 | [%] |
+| 25S1020027 | Nguyễn Thu Hà | Ngân hàng câu hỏi (CRUD, lọc, nhập file, phân trang); nối luồng thi với SQL Server; dữ liệu đề Tin học 10 | #10, #15, #18 | [%] |
+| 25S1020015 | Trần Thị Huyền Chân | Luồng làm bài thi và chấm điểm | #2 | [%] |
+| 25S1020082 | Trần Nhật Khánh Phương | Giao diện phòng thi; kịch bản kiểm thử; ERD và tài liệu kỹ thuật | #6, #9, #13 | [%] |
+| 25S1020010 | Hoàng Thị Ngọc Ánh | Bảng lớp học, ca thi và API lớp học; kiểm thử, slide và demo | #7, #8 | [%] |
 
-Ghi chú: Không có.
+Ghi chú: [ghi commit không đúng người làm, nếu không có thì ghi "Không có"]
 
 ## Thiết kế Cơ sở dữ liệu (SQL Server)
 
