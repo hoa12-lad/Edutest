@@ -1,6 +1,7 @@
 import csv
 import io
-from flask import Blueprint, render_template, request, redirect, url_for, flash, session
+import unicodedata
+from flask import Blueprint, Response, render_template, request, redirect, url_for, flash, session
 
 from db import fetch_all, get_db_connection
 from routes.auth import role_required
@@ -9,6 +10,7 @@ questions_bp = Blueprint("questions", __name__, url_prefix="/questions")
 
 VALID_DIFFICULTIES = {"easy", "medium", "hard"}
 VALID_ANSWERS = {"A", "B", "C", "D"}
+PAGE_SIZE = 20
 REQUIRED_IMPORT_COLUMNS = [
     "content",
     "option_a",
@@ -19,6 +21,19 @@ REQUIRED_IMPORT_COLUMNS = [
 ]
 
 
+def _question_key(content, *options):
+    """Hai câu là trùng khi nội dung và 4 đáp án giống nhau (bỏ qua khoảng trắng thừa)."""
+    return tuple(
+        " ".join(unicodedata.normalize("NFC", text or "").split())
+        for text in (content, *options)
+    )
+
+
+def _existing_keys(cursor):
+    cursor.execute("SELECT content, option_a, option_b, option_c, option_d FROM questions")
+    return {_question_key(*row) for row in cursor.fetchall()}
+
+
 @questions_bp.route("/")
 @role_required("teacher", "admin")
 def question_list():
@@ -26,33 +41,41 @@ def question_list():
     difficulty = request.args.get("difficulty", "").strip().lower()
     keyword = request.args.get("q", "").strip()
 
+    page = max(request.args.get("page", 1, type=int), 1)
+
     sql = """
         SELECT id AS question_id, topic, difficulty, content,
                option_a, option_b, option_c, option_d,
                correct_option AS correct_answer, created_at
         FROM questions
-        WHERE 1=1
     """
+    where = " WHERE 1=1"
     params = []
 
     if topic:
-        sql += " AND topic LIKE ?"
+        where += " AND topic LIKE ?"
         params.append(f"%{topic}%")
 
     if difficulty in VALID_DIFFICULTIES:
-        sql += " AND difficulty = ?"
+        where += " AND difficulty = ?"
         params.append(difficulty)
 
     if keyword:
-        sql += " AND content LIKE ?"
+        where += " AND content LIKE ?"
         params.append(f"%{keyword}%")
-
-    sql += " ORDER BY id DESC"
 
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        cursor.execute(sql, params)
+        cursor.execute("SELECT COUNT(*) FROM questions" + where, params)
+        total = cursor.fetchone()[0]
+        total_pages = max((total + PAGE_SIZE - 1) // PAGE_SIZE, 1)
+        page = min(page, total_pages)
+
+        cursor.execute(
+            sql + where + " ORDER BY id DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
+            params + [(page - 1) * PAGE_SIZE, PAGE_SIZE],
+        )
         questions = fetch_all(cursor)
         return render_template(
             "questions.html",
@@ -60,6 +83,9 @@ def question_list():
             selected_topic=topic,
             selected_difficulty=difficulty,
             keyword=keyword,
+            page=page,
+            total=total,
+            total_pages=total_pages,
         )
     finally:
         cursor.close()
@@ -88,6 +114,10 @@ def add_question():
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
+        if _question_key(content, option_a, option_b, option_c, option_d) in _existing_keys(cursor):
+            flash("Câu hỏi này đã có trong ngân hàng, không thêm lại.")
+            return redirect(url_for("questions.question_list"))
+
         cursor.execute(
             """
             INSERT INTO questions
@@ -274,16 +304,26 @@ def import_questions():
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        cursor.executemany(
-            """
-            INSERT INTO questions
-            (topic, difficulty, content, option_a, option_b, option_c, option_d, correct_option, created_by)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            [item + (session["user_id"],) for item in valid_items],
-        )
-        conn.commit()
-        flash(f"Đã nhập thành công {len(valid_items)} câu hỏi vào ngân hàng.")
+        seen = _existing_keys(cursor)
+        new_items = []
+        for item in valid_items:
+            key = _question_key(*item[2:7])
+            if key not in seen:
+                seen.add(key)
+                new_items.append(item)
+
+        if new_items:
+            cursor.executemany(
+                """
+                INSERT INTO questions
+                (topic, difficulty, content, option_a, option_b, option_c, option_d, correct_option, created_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [item + (session["user_id"],) for item in new_items],
+            )
+            conn.commit()
+
+        flash(f"Đã nhập {len(new_items)} câu hỏi mới, bỏ qua {len(valid_items) - len(new_items)} câu trùng.")
         for err in errors[:10]:
             flash(err)
     except Exception as exc:
@@ -294,3 +334,16 @@ def import_questions():
         conn.close()
 
     return redirect(url_for("questions.question_list"))
+
+@questions_bp.route("/template")
+@role_required("teacher", "admin")
+def download_template():
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["topic", "difficulty", *REQUIRED_IMPORT_COLUMNS])
+    writer.writerow(["Tin học lớp 10", "easy", "1 byte bằng bao nhiêu bit?", "4", "8", "16", "32", "B"])
+    return Response(
+        output.getvalue().encode("utf-8-sig"),  # BOM để Excel hiện đúng tiếng Việt
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=mau_cau_hoi.csv"},
+    )

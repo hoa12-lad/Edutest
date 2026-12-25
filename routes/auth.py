@@ -18,7 +18,7 @@ USERS = {
     'giaovien': {
         'id': 2,
         'username': 'giaovien',
-        'full_name': 'Nguyễn Văn Giáo Viên',
+        'full_name': 'Giáo Viên',
         'password_hash': generate_password_hash('Gv@123'),
         'role': 'teacher',
         'is_locked': False,
@@ -27,7 +27,7 @@ USERS = {
     'hocsinh': {
         'id': 3,
         'username': 'hocsinh',
-        'full_name': 'Đỗ Thị Ngọc Hoa',
+        'full_name': 'Học sinh',
         'password_hash': generate_password_hash('Hs@123'),
         'role': 'student',
         'is_locked': False,

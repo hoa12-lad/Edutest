@@ -1,28 +1,25 @@
-
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Kết quả bài thi - EduTest</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kết quả bài thi - EduTest</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-    <div class="container result">
-        <h1>KẾT QUẢ BÀI THI</h1>
-
-        <h2>Điểm số: {{ score }}/10</h2>
-
-        <div class="result-details">
-            <p>Số câu đúng: {{ correct_count }}/{{ total_questions }}</p>
-            <p>Số câu sai: {{ wrong_count }}</p>
-            <p>Số câu chưa trả lời: {{ blank_count }}</p>
-            <p>Mã bài nộp: {{ submission_id }}</p>
-        </div>
-
-        <a href="{{ url_for('home') }}">
-            <button type="button">Về trang chủ</button>
-        </a>
+<div class="topbar"><span class="brand">EduTest</span></div>
+<div class="page narrow">
+  <div class="card center">
+    <h1>Kết quả bài thi</h1>
+    <div class="score">{{ score }}/10</div>
+    <div class="stats">
+      <div class="stat">Số câu đúng<b>{{ correct_count }}/{{ total_questions }}</b></div>
+      <div class="stat">Số câu sai<b>{{ wrong_count }}</b></div>
+      <div class="stat">Chưa trả lời<b>{{ blank_count }}</b></div>
     </div>
+    <p>Mã bài nộp: {{ submission_id }}</p>
+    <a class="btn" href="{{ url_for('home') }}">Về trang chủ</a>
+  </div>
+</div>
 </body>
 </html>

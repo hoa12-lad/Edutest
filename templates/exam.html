@@ -8,16 +8,16 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-    <div class="container exam-container">
+    <div class="topbar"><span class="brand">EduTest</span><span>Mã học sinh: {{ student_id }}</span></div>
+    <div class="page narrow">
         <div id="warning" class="message" style="display:none;"></div>
 
         <h1>{{ exam.title }}</h1>
 
-        <p>Mã học sinh: {{ student_id }}</p>
-
-        <h2 id="timer">Đang tải thời gian...</h2>
-
-        <p id="saveStatus">Đáp án sẽ được tự động lưu.</p>
+        <div class="card statusbar">
+            <h2 id="timer">Đang tải thời gian...</h2>
+            <p id="saveStatus">Đáp án sẽ được tự động lưu.</p>
+        </div>
 
         <form id="examForm"
               action="{{ url_for('submit_exam', exam_id=exam.exam_id) }}"
@@ -27,7 +27,7 @@
             <input type="hidden" name="tab_switch_count" id="tabCount" value="0">
 
             {% for question in questions %}
-                <div class="question">
+                <div class="card question">
                     <h3>Câu {{ loop.index }}: {{ question.content }}</h3>
 
                     {% for letter, option in [
@@ -43,13 +43,13 @@
                                 value="{{ letter }}"
                                 {% if saved_answers.get(question.question_id) == letter %}checked{% endif %}
                             >
-                            {{ letter }}. {{ option }}
+                            <span>{{ letter }}. {{ option }}</span>
                         </label>
                     {% endfor %}
                 </div>
             {% endfor %}
 
-            <button type="submit" id="submitBtn">Nộp bài</button>
+            <button type="submit" id="submitBtn" class="btn-block">Nộp bài</button>
         </form>
     </div>
 

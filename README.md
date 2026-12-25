@@ -87,3 +87,39 @@ Cơ sở dữ liệu `edutest` gồm **9 bảng quan hệ** được định ngh
 | **`exam_sessions`** | Quản lý lịch tổ chức ca thi cho từng lớp | `id` (PK), `exam_id` (FK -> `exams.id`), `class_id` (FK -> `classes.id`), `start_time`, `end_time`, `status` (`scheduled`, `ongoing`, `closed`) |
 | **`submissions`** | Lưu thông tin lượt làm bài, điểm số và vi phạm rời tab | `id` (PK), `session_id` (FK -> `exam_sessions.id`), `exam_id` (FK -> `exams.id`), `student_id` (FK -> `users.id`), `started_at`, `submitted_at`, `score` (`DECIMAL(4,2)`), `tab_switch_count`, `is_auto_submitted`, `UNIQUE(exam_id, student_id)` |
 | **`submission_answers`** | Lưu chi tiết từng đáp án sinh viên đã chọn | `id` (PK), `submission_id` (FK -> `submissions.id`), `question_id` (FK -> `questions.id`), `selected_option` (`A`–`D`), `is_correct` |
+
+## API lớp học và ca thi
+
+Các API yêu cầu đăng nhập. Giáo viên quản lý lớp của mình, quản trị viên quản lý mọi lớp. Học sinh gửi yêu cầu bằng mã mời và chỉ xem lịch lớp đã được duyệt.
+
+| Phương thức | Đường dẫn | Chức năng |
+|---|---|---|
+| GET, POST | `/api/classes` | Liệt kê lớp được phép xem, tạo lớp |
+| POST | `/api/classes/join` | Học sinh gửi `class_code` |
+| POST | `/api/classes/<class_id>/invite-code` | Đổi mã mời |
+| GET | `/api/classes/<class_id>/members` | Xem thành viên |
+| POST, PATCH | `/api/classes/<class_id>/members/<student_id>/review` | Duyệt hoặc từ chối bằng `status` |
+| GET | `/api/classes/available-exams` | Xem đề được phép lên lịch |
+| GET, POST | `/api/classes/<class_id>/sessions` | Xem và tạo ca thi |
+| POST | `/api/classes/<class_id>/sessions/<session_id>/close` | Đóng ca thi |
+
+Khi tạo ca, gửi JSON gồm `exam_id`, `start_time`, `end_time`. Thời gian dùng ISO 8601 không kèm múi giờ, theo giờ máy chủ. Ca kết thúc phải sau giờ bắt đầu và không trùng lịch ca chưa đóng của cùng lớp. Luồng làm bài hiện chưa kiểm tra lịch ca thi.
+
+Với CSDL đã tạo trước khi cập nhật `schema.sql`, kiểm tra các ca có thời gian không hợp lệ rồi chạy đoạn SQL sau trong SSMS.
+
+```sql
+USE edutest;
+GO
+IF EXISTS (SELECT 1 FROM exam_sessions WHERE end_time <= start_time)
+    THROW 50001, 'Can sua thoi gian cac ca thi truoc khi cap nhat.', 1;
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_exam_sessions_time'
+               AND parent_object_id = OBJECT_ID('dbo.exam_sessions'))
+    ALTER TABLE dbo.exam_sessions WITH CHECK
+        ADD CONSTRAINT CK_exam_sessions_time CHECK (end_time > start_time);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_exam_sessions_class_time'
+               AND object_id = OBJECT_ID('dbo.exam_sessions'))
+    CREATE INDEX IX_exam_sessions_class_time ON dbo.exam_sessions (class_id, start_time, end_time);
+GO
+```

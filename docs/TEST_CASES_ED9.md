@@ -1,5 +1,5 @@
 # Kịch bản kiểm thử (Test Cases) - Nhiệm vụ ED-9
-**Dự án:** EduTest  
+**Dự án:** EduTest – Hệ thống Tạo đề và Quản lý Kiểm tra Trực tuyến môn Tin học  
 **Người thực hiện:** Trần Nhật Khánh Phương  
 **Phạm vi:** Luồng tự động thu bài khi hết giờ, kiểm tra chống gian lận, tính điểm và phân quyền vai trò.
 

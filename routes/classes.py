@@ -1,6 +1,7 @@
-import random
+from datetime import datetime
+import secrets
 import string
-from flask import Blueprint, request, jsonify, session
+from flask import Blueprint, current_app, request, jsonify, session
 
 from db import fetch_all, fetch_one, get_db_connection
 
@@ -18,10 +19,198 @@ def _get_current_user():
 def _generate_unique_code(cursor, length=6):
     alphabet = string.ascii_uppercase + string.digits
     while True:
-        code = "".join(random.choices(alphabet, k=length))
+        code = "".join(secrets.choice(alphabet) for _ in range(length))
         cursor.execute("SELECT id FROM classes WHERE class_code = ?", (code,))
         if not cursor.fetchone():
             return code
+
+
+def _class_access(cursor, class_id, user, manage=False, lock=False):
+    """Trả về lớp nếu người dùng có quyền, kèm mã lỗi HTTP khi bị từ chối."""
+    hint = " WITH (UPDLOCK, HOLDLOCK)" if lock else ""
+    cursor.execute(
+        f"SELECT id, class_name, teacher_id, class_code FROM classes{hint} WHERE id = ?",
+        (class_id,),
+    )
+    cls = fetch_one(cursor)
+    if not cls:
+        return None, 404
+    if user["role"] == "admin" or (
+        user["role"] == "teacher" and cls["teacher_id"] == user["id"]
+    ):
+        return cls, None
+    if not manage and user["role"] == "student":
+        cursor.execute(
+            "SELECT id FROM class_members WHERE class_id = ? AND student_id = ? AND status = 'approved'",
+            (class_id, user["id"]),
+        )
+        if cursor.fetchone():
+            return cls, None
+    return None, 403
+
+
+def _access_error(status):
+    return jsonify({"error": "Không tìm thấy lớp" if status == 404 else "Bạn không có quyền truy cập lớp này"}), status
+
+
+def _request_text(*keys):
+    data = request.get_json(silent=True) if request.is_json else request.form
+    if not hasattr(data, "get"):
+        return ""
+    for key in keys:
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+@classes_bp.route("", methods=["GET"])
+def list_classes():
+    user = _get_current_user()
+    if not user:
+        return jsonify({"error": "Vui lòng đăng nhập"}), 401
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        if user["role"] == "admin":
+            cursor.execute("SELECT id, class_code, class_name, teacher_id FROM classes ORDER BY id DESC")
+        elif user["role"] == "teacher":
+            cursor.execute(
+                "SELECT id, class_code, class_name, teacher_id FROM classes WHERE teacher_id = ? ORDER BY id DESC",
+                (user["id"],),
+            )
+        elif user["role"] == "student":
+            cursor.execute(
+                """SELECT c.id, c.class_name, c.teacher_id, m.status
+                   FROM classes c JOIN class_members m ON m.class_id = c.id
+                   WHERE m.student_id = ? ORDER BY c.id DESC""",
+                (user["id"],),
+            )
+        else:
+            return jsonify({"error": "Vai trò không hợp lệ"}), 403
+        return jsonify({"classes": fetch_all(cursor)})
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@classes_bp.route("/available-exams", methods=["GET"])
+def available_exams():
+    user = _get_current_user()
+    if not user:
+        return jsonify({"error": "Vui lòng đăng nhập"}), 401
+    if user["role"] not in ("teacher", "admin"):
+        return jsonify({"error": "Không có quyền quản lý ca thi"}), 403
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        sql = "SELECT id, title, duration_minutes FROM exams"
+        params = ()
+        if user["role"] == "teacher":
+            sql += " WHERE created_by = ?"
+            params = (user["id"],)
+        cursor.execute(sql + " ORDER BY id DESC", params)
+        return jsonify({"exams": fetch_all(cursor)})
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@classes_bp.route("/<int:class_id>/sessions", methods=["GET", "POST"])
+def class_sessions(class_id):
+    user = _get_current_user()
+    if not user:
+        return jsonify({"error": "Vui lòng đăng nhập"}), 401
+    writing = request.method == "POST"
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cls, error = _class_access(cursor, class_id, user, manage=writing, lock=writing)
+        if error:
+            return _access_error(error)
+        if not writing:
+            cursor.execute(
+                """SELECT s.id, s.exam_id, e.title, s.start_time, s.end_time, s.status
+                   FROM exam_sessions s JOIN exams e ON e.id = s.exam_id
+                   WHERE s.class_id = ? ORDER BY s.start_time DESC""",
+                (class_id,),
+            )
+            rows = fetch_all(cursor)
+            for row in rows:
+                row["start_time"] = row["start_time"].isoformat()
+                row["end_time"] = row["end_time"].isoformat()
+            return jsonify({"sessions": rows})
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "Cần gửi dữ liệu JSON"}), 400
+        try:
+            exam_id = int(data["exam_id"])
+            start = datetime.fromisoformat(data["start_time"])
+            end = datetime.fromisoformat(data["end_time"])
+            if exam_id <= 0 or start.tzinfo or end.tzinfo or end <= start:
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            return jsonify({"error": "Đề thi hoặc thời gian không hợp lệ. Giờ kết thúc phải sau giờ bắt đầu."}), 400
+        cursor.execute("SELECT id, created_by FROM exams WHERE id = ?", (exam_id,))
+        exam = fetch_one(cursor)
+        if not exam:
+            return jsonify({"error": "Không tìm thấy đề thi"}), 404
+        if user["role"] != "admin" and exam["created_by"] != user["id"]:
+            return jsonify({"error": "Bạn không có quyền dùng đề thi này"}), 403
+        cursor.execute(
+            """SELECT id FROM exam_sessions
+               WHERE class_id = ? AND status <> 'closed' AND start_time < ? AND end_time > ?""",
+            (class_id, end, start),
+        )
+        if cursor.fetchone():
+            return jsonify({"error": "Lớp đã có ca thi trùng thời gian"}), 409
+        cursor.execute(
+            """INSERT INTO exam_sessions (exam_id, class_id, start_time, end_time, status)
+               OUTPUT INSERTED.id VALUES (?, ?, ?, ?, 'scheduled')""",
+            (exam_id, class_id, start, end),
+        )
+        session_id = cursor.fetchone()[0]
+        conn.commit()
+        return jsonify({"message": "Đã tạo ca thi", "id": session_id}), 201
+    except Exception:
+        conn.rollback()
+        current_app.logger.exception("Không thể xử lý ca thi của lớp %s", class_id)
+        return jsonify({"error": "Không thể xử lý ca thi. Vui lòng thử lại."}), 500
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@classes_bp.route("/<int:class_id>/sessions/<int:session_id>/close", methods=["POST"])
+def close_class_session(class_id, session_id):
+    user = _get_current_user()
+    if not user:
+        return jsonify({"error": "Vui lòng đăng nhập"}), 401
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cls, error = _class_access(cursor, class_id, user, manage=True, lock=True)
+        if error:
+            return _access_error(error)
+        cursor.execute(
+            "SELECT id FROM exam_sessions WHERE id = ? AND class_id = ?", (session_id, class_id)
+        )
+        if not cursor.fetchone():
+            return jsonify({"error": "Không tìm thấy ca thi"}), 404
+        cursor.execute(
+            "UPDATE exam_sessions SET status = 'closed' WHERE id = ? AND class_id = ?",
+            (session_id, class_id),
+        )
+        conn.commit()
+        return jsonify({"message": "Đã đóng ca thi"})
+    except Exception:
+        conn.rollback()
+        current_app.logger.exception("Không thể đóng ca thi %s", session_id)
+        return jsonify({"error": "Không thể đóng ca thi"}), 500
+    finally:
+        cursor.close()
+        conn.close()
 
 
 # 1. TẠO LỚP HỌC & SINH MÃ MỜI (teacher / admin)
@@ -33,9 +222,8 @@ def create_class():
     if user["role"] not in ("teacher", "admin"):
         return jsonify({"error": "Chỉ giáo viên hoặc quản trị viên mới được tạo lớp"}), 403
 
-    data = request.get_json(silent=True) or request.form or {}
-    class_name = (data.get("class_name") or data.get("name") or "").strip()
-    if not class_name:
+    class_name = _request_text("class_name", "name")
+    if not class_name or len(class_name) > 100:
         return jsonify({"error": "Tên lớp học (class_name) không được để trống"}), 400
 
     conn = get_db_connection()
@@ -63,9 +251,10 @@ def create_class():
                 "teacher_id": user["id"]
             }
         }), 201
-    except Exception as exc:
+    except Exception:
         conn.rollback()
-        return jsonify({"error": f"Lỗi khi tạo lớp: {exc}"}), 500
+        current_app.logger.exception("Không thể tạo lớp")
+        return jsonify({"error": "Không thể tạo lớp"}), 500
     finally:
         cursor.close()
         conn.close()
@@ -105,9 +294,10 @@ def regenerate_invite_code(class_id):
                 "class_code": new_code
             }
         }), 200
-    except Exception as exc:
+    except Exception:
         conn.rollback()
-        return jsonify({"error": f"Lỗi khi sinh mã mời: {exc}"}), 500
+        current_app.logger.exception("Không thể đổi mã mời lớp %s", class_id)
+        return jsonify({"error": "Không thể đổi mã mời"}), 500
     finally:
         cursor.close()
         conn.close()
@@ -119,11 +309,10 @@ def request_join_class():
     user = _get_current_user()
     if not user:
         return jsonify({"error": "Vui lòng đăng nhập"}), 401
-    if user["role"] not in ("student", "teacher", "admin"):
-        return jsonify({"error": "Vai trò không hợp lệ"}), 403
+    if user["role"] != "student":
+        return jsonify({"error": "Chỉ học sinh được gửi yêu cầu tham gia lớp"}), 403
 
-    data = request.get_json(silent=True) or request.form or {}
-    class_code = (data.get("class_code") or "").strip().upper()
+    class_code = _request_text("class_code").upper()
     if not class_code:
         return jsonify({"error": "Vui lòng nhập mã mời (class_code)"}), 400
 
@@ -181,9 +370,10 @@ def request_join_class():
                 "status": "pending"
             }
         }), 201
-    except Exception as exc:
+    except Exception:
         conn.rollback()
-        return jsonify({"error": f"Lỗi khi gửi yêu cầu vào lớp: {exc}"}), 500
+        current_app.logger.exception("Không thể gửi yêu cầu vào lớp")
+        return jsonify({"error": "Không thể gửi yêu cầu vào lớp"}), 500
     finally:
         cursor.close()
         conn.close()
@@ -245,8 +435,7 @@ def review_student_request(class_id, student_id):
     if user["role"] not in ("teacher", "admin"):
         return jsonify({"error": "Chỉ giáo viên hoặc quản trị viên mới được duyệt học sinh"}), 403
 
-    data = request.get_json(silent=True) or request.form or {}
-    decision = (data.get("status") or data.get("action") or "").strip().lower()
+    decision = _request_text("status", "action").lower()
     if decision == "approve":
         decision = "approved"
     elif decision == "reject":
@@ -287,9 +476,10 @@ def review_student_request(class_id, student_id):
                 "status": decision
             }
         }), 200
-    except Exception as exc:
+    except Exception:
         conn.rollback()
-        return jsonify({"error": f"Lỗi khi cập nhật trạng thái học sinh: {exc}"}), 500
+        current_app.logger.exception("Không thể cập nhật thành viên lớp %s", class_id)
+        return jsonify({"error": "Không thể cập nhật trạng thái học sinh"}), 500
     finally:
         cursor.close()
         conn.close()
